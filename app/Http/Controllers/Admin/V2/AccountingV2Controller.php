@@ -419,7 +419,7 @@ class AccountingV2Controller extends Controller
         $targetMonth = $from->format('Y-m');
         $payrollPaymentMonth = $from->copy()->addMonthNoOverflow();
         $payrollLabel = $payrollPaymentMonth->format('Y/n') . '月給与';
-        $bonusLabel = $payrollPaymentMonth->format('Y/n') . '月賞与';
+        $bonusLabel = $from->format('Y/n') . '月賞与';
         // 要確認：会社を絞らないと「T_さくら 店舗」という同名の部門が㈱プレッジ側にもあるため
         // 売上が混ざる。さくら経費・売上は㈱トータルケア（company_id=2）のさくら店舗のみが対象
         // （2026-08-18、店舗経費側の同じ問題とあわせて修正）。
@@ -483,7 +483,7 @@ class AccountingV2Controller extends Controller
                 $query->whereNull('entry.management_number')
                     ->orWhere(function ($subQuery): void {
                         $subQuery->where('entry.management_number', 'not like', '%月給与%')
-                            ->where('entry.management_number', 'not like', '%月賞与%');
+                            ->where('entry.management_number', 'not like', '%月%賞与%');
                     });
             })
             ->orderBy('entry.occurred_at')
@@ -505,7 +505,7 @@ class AccountingV2Controller extends Controller
             ->all();
 
         $bonusRows = $baseRewardQuery()
-            ->where('entry.management_number', 'like', '%' . $bonusLabel . '%')
+            ->where('entry.management_number', 'like', '%' . str_replace('月賞与', '月%賞与', $bonusLabel) . '%')
             ->orderBy('entry.occurred_at')
             ->orderBy('entry.journal_entry_id')
             ->get()
@@ -1820,13 +1820,15 @@ class AccountingV2Controller extends Controller
         $managementNumber = trim((string) ($row->management_number ?? ''));
         $expenseSortName = trim((string) ($row->expense_sort_name ?? ''));
         $debitAccountTitle = trim((string) ($row->debit_account_title ?? ''));
-        $isPayrollManagementNumber = str_contains($managementNumber, '月給与')
-            || str_contains($managementNumber, '月賞与');
+        // 夏季・冬季などが挟まる賞与も同じ対象月として扱う。表示する管理番号は変えない。
+        $periodManagementNumber = preg_replace('/(\d{4}\/\d{1,2}月)[^\r\n]*?賞与/u', '$1賞与', $managementNumber) ?? $managementNumber;
+        $isPayrollManagementNumber = str_contains($periodManagementNumber, '月給与')
+            || str_contains($periodManagementNumber, '月賞与');
         $isLaborCost = $isPayrollManagementNumber
             || $expenseSortName === '人件費'
             || in_array($debitAccountTitle, ['給料手当', '役員報酬', '賞与', '業務委託料', '法定福利費'], true);
-        $hasTargetPayrollLabel = str_contains($managementNumber, $payrollLabel)
-            || str_contains($managementNumber, $bonusLabel);
+        $hasTargetPayrollLabel = str_contains($periodManagementNumber, $payrollLabel)
+            || str_contains($periodManagementNumber, $bonusLabel);
         $occurredAt = $this->toCarbon($row->occurred_at ?? null);
         $isCurrentMonthOccurred = $occurredAt !== null && $occurredAt->betweenIncluded($from, $to);
 

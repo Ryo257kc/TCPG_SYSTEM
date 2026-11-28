@@ -29,9 +29,9 @@
 
 .information-entry-card {
     padding: 14px;
-    border: 2px solid #b8c9df;
+    border: var(--admin-card-border);
     border-radius: 10px;
-    background: #fff;
+    background: var(--admin-card-bg);
 }
 
 .information-form-grid {
@@ -100,7 +100,7 @@
     gap: 20px;
     padding: 16px;
     border-radius: 12px;
-    background: #edf2f8;
+    background: var(--admin-surface-bg);
 }
 
 .information-delete-button {

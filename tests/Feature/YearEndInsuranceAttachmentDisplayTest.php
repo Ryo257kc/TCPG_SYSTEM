@@ -7,6 +7,63 @@ use Tests\TestCase;
 
 class YearEndInsuranceAttachmentDisplayTest extends TestCase
 {
+    private function renderAdmin(array $nenTyo = [], array $hokenRows = [], array $fuyoRows = []): string
+    {
+        DB::shouldReceive('connection')->never();
+        $reflection = new \ReflectionClass(\App\Http\Controllers\Admin\V2\YearEndAdjustmentV2Controller::class);
+        $controller = $reflection->newInstanceWithoutConstructor();
+        $application = $reflection->getMethod('formatApplication')->invoke($controller, (object) ['application_status' => 'submitted']);
+        return view('admin_v2.work.year_end_adjustments.show', [
+            'applicationId' => 1, 'targetYear' => 2026, 'application' => $application,
+            'staff' => [], 'nenTyo' => $nenTyo, 'nenTyoSummaryGroups' => [],
+            'kisoBracketOptions' => [], 'fuyoRows' => $fuyoRows, 'hokenRows' => $hokenRows,
+            'spouseFuyoRow' => null, 'spouseComputedIncomePreview' => null,
+            'errors' => new \Illuminate\Support\ViewErrorBag(),
+        ])->render();
+    }
+
+    public function test_admin_dependent_birthdays_use_valid_date_input_format(): void
+    {
+        $html = $this->renderAdmin([], [], [
+            ['fuyo_no' => 1, 'fuyo_relationship' => '配偶者', 'fuyo_birthday' => '1990/04/05', 'fuyo_shunyu' => '1,030,000'],
+            ['fuyo_no' => 2, 'fuyo_relationship' => '子', 'fuyo_birthday' => '2020-06-07'],
+            ['fuyo_no' => 3, 'fuyo_birthday' => null],
+        ]);
+        self::assertStringContainsString('name="fuyo_birthday" value="1990-04-05"', $html);
+        self::assertStringContainsString('name="fuyo_birthday" value="2020-06-07"', $html);
+        self::assertStringContainsString('name="fuyo_birthday" value=""', $html);
+        self::assertStringContainsString('name="fuyo_shunyu" value="1,030,000"', $html);
+        self::assertStringContainsString("this.elements.fuyo_shunyu.value.replace(/,/g, '')", $html);
+        self::assertStringContainsString('title="2026年12月31日時点">36歳</span>', $html);
+        self::assertStringContainsString('title="2026年12月31日時点">6歳</span>', $html);
+        self::assertSame(2, substr_count($html, 'title="2026年12月31日時点"'));
+    }
+
+    public function test_admin_empty_forms_are_collapsed_and_saved_attachments_remain_visible_without_filenames(): void
+    {
+        $empty = $this->renderAdmin();
+        $dom = new \DOMDocument();
+        @$dom->loadHTML('<?xml encoding="UTF-8">'.$empty);
+        $xpath = new \DOMXPath($dom);
+        self::assertCount(3, $xpath->query('//details[not(@open)]'));
+        $saved = $this->renderAdmin([
+            'previous_job_certificate_file_path' => 'previous.pdf',
+            'housing_loan_certificate_file_path' => 'housing.pdf',
+            'disability_certificate_file_path' => 'disability.pdf',
+            'name_change_certificate_file_path' => 'name.pdf',
+            'address_change_certificate_file_path' => 'address.pdf',
+        ]);
+        @$dom->loadHTML('<?xml encoding="UTF-8">'.$saved);
+        $xpath = new \DOMXPath($dom);
+        self::assertCount(2, $xpath->query('//details[@open]'));
+        foreach (['previous-job', 'housing-loan'] as $section) {
+            self::assertCount(1, $xpath->query('//section[@id="'.$section.'-section"]//a[contains(@href,"certificate")]'));
+        }
+        self::assertStringContainsString('本人の障害者手帳を開く', $saved);
+        self::assertStringContainsString('氏名変更の添付を開く', $saved);
+        self::assertStringContainsString('住所変更の添付を開く', $saved);
+    }
+
     private function renderInsurance(array $rows, bool $editable = true): string
     {
         $rows = array_map(fn(array $row): array => $row + ['declared_amount' => null], $rows);

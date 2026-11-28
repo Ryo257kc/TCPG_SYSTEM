@@ -1,3 +1,16 @@
+/* 管理画面のカード配色・枠の正本。参照する画面だけに適用し、配置は各画面で定義する。 */
+:root {
+    --admin-card-border: 2px solid #b8c9df;
+    --admin-card-bg: #fff;
+    --admin-surface-bg: #edf2f8;
+    --admin-heading-bg: #e4edf8;
+    --admin-heading-color: #254568;
+    --admin-divider-color: #d2dfef;
+    --admin-card-accent-color: #8daed2;
+    --admin-card-muted-bg: #f8fafc;
+    --admin-card-inset-bg: #f1f5fa;
+}
+
 body {
     margin: 0;
     padding: 0;

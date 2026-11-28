@@ -41,7 +41,7 @@
         .staff-list-panel {
             flex: 0 0 220px;
             max-width: 220px;
-            border: 1px solid #d3dff0;
+            border: var(--admin-card-border);
             border-radius: 14px;
             background: #fdfefe;
             overflow: hidden;
@@ -50,7 +50,7 @@
 
         .staff-detail-panel {
             flex: 1 1 auto;
-            border: 1px solid #d3dff0;
+            border: var(--admin-card-border);
             border-radius: 14px;
             background: #fdfefe;
             overflow: hidden;
@@ -59,8 +59,8 @@
 
         .panel-title {
             padding: 12px 14px;
-            background: #f5f8fd;
-            border-bottom: 1px solid #d3dff0;
+            background: var(--admin-heading-bg);
+            border-bottom: 1px solid var(--admin-card-accent-color);
             color: #123c73;
             font-weight: 700;
         }
@@ -76,7 +76,7 @@
             border-bottom: 1px solid #e5edf8;
             text-decoration: none;
             color: #1f2937;
-            background: #fff;
+            background: var(--admin-card-bg);
         }
 
         .staff-list-item:hover {
@@ -129,7 +129,7 @@
             padding: 7px 12px;
             border: 1px solid #c9d7eb;
             border-radius: 999px;
-            background: #fff;
+            background: var(--admin-card-bg);
             color: #46658b;
             font-weight: 700;
             text-decoration: none;
@@ -150,6 +150,7 @@
 
         .staff-tab-panels {
             padding: 14px;
+            background: var(--admin-surface-bg);
         }
 
         .detail-grid {
@@ -368,7 +369,7 @@
         .staff-info-sections {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 10px;
+            gap: 14px;
         }
 
         .info-block {
@@ -376,9 +377,9 @@
             flex-direction: column;
             gap: 8px;
             padding: 10px;
-            border: 1px solid #dbe6f5;
+            border: var(--admin-card-border);
             border-radius: 10px;
-            background: #fbfdff;
+            background: var(--admin-card-bg);
         }
 
         .info-block-wide {
@@ -390,7 +391,7 @@
             font-weight: 800;
             color: #123c73;
             padding-bottom: 6px;
-            border-bottom: 1px solid #dbe6f5;
+            border-bottom: 2px solid var(--admin-divider-color);
         }
 
         .info-block-grid {
@@ -472,12 +473,16 @@
 
         .payroll-master-group {
             margin-top: 10px;
+            padding: 8px 10px;
+            border: 1px solid var(--admin-divider-color);
+            border-radius: 8px;
+            background: var(--admin-card-inset-bg);
         }
 
         .payroll-master-group-label {
             font-size: 11px;
             font-weight: 800;
-            color: #6b83a6;
+            color: var(--admin-heading-color);
             letter-spacing: 0.04em;
             margin-bottom: 4px;
         }
@@ -556,7 +561,25 @@
         .payroll-master-history,
         .social-insurance-history,
         .resident-tax-history {
-            background: #f8fafc;
+            background: var(--admin-card-muted-bg);
+        }
+
+        .staff-detail-panel .master-editable {
+            border-color: var(--admin-card-accent-color);
+        }
+
+        .staff-detail-panel .master-create .info-block {
+            border-style: dashed;
+        }
+
+        .staff-detail-panel .master-toggle-btn {
+            background: var(--admin-card-bg);
+            border-color: #a7bcd6;
+        }
+
+        .staff-detail-panel .info-block + .info-block,
+        .staff-detail-panel .master-create + .info-block {
+            margin-top: 14px;
         }
 
         .payroll-master-title-row,
@@ -567,7 +590,7 @@
             justify-content: space-between;
             gap: 8px;
             padding-bottom: 6px;
-            border-bottom: 1px solid #dbe6f5;
+            border-bottom: 2px solid var(--admin-divider-color);
         }
 
         .payroll-master-title,
@@ -605,6 +628,7 @@
             /* 和暦付きの日付（（R6）2024/12/25）が列幅ぎりぎりで折り返さないように。
                ここに入る値は日付・金額・加入/未加入など短いものだけ。 */
             white-space: nowrap;
+            background: var(--admin-card-bg);
         }
 
         .address-block-grid {
@@ -644,9 +668,9 @@
         }
 
         .related-card {
-            border: 1px solid #d3dff0;
+            border: var(--admin-card-border);
             border-radius: 12px;
-            background: #fff;
+            background: var(--admin-card-bg);
             overflow: hidden;
         }
 
@@ -655,8 +679,8 @@
             justify-content: space-between;
             align-items: center;
             padding: 12px 14px;
-            background: #f8fbff;
-            border-bottom: 1px solid #dbe6f5;
+            background: var(--admin-heading-bg);
+            border-bottom: 1px solid var(--admin-card-accent-color);
             color: #46658b;
         }
 
@@ -682,6 +706,15 @@
             padding: 6px;
             white-space: nowrap;
             text-align: center;
+        }
+
+        .staff-content-table-wrap th {
+            background: var(--admin-heading-bg);
+            color: var(--admin-heading-color);
+        }
+
+        .staff-content-table-wrap td {
+            background: var(--admin-card-bg);
         }
 
         .staff-empty {

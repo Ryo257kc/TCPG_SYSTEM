@@ -9,6 +9,40 @@
     <link rel="stylesheet" href="{{ asset('css/admin_v2/app-ui.css') }}">
     <link rel="stylesheet" href="{{ asset('css/admin_v2/data_table.css') }}">
     <style>
+        .wrap > .panel {
+            border: var(--admin-card-border);
+            background: var(--admin-surface-bg);
+        }
+
+        .wrap > .panel + .panel {
+            margin-top: 20px;
+        }
+
+        .wrap > .panel > .section-title {
+            color: var(--admin-heading-color);
+        }
+
+        .wrap .year-end-table td {
+            background: var(--admin-card-bg);
+        }
+
+        .year-end-insurance-proof a,
+        .wrap a[href*="/certificate"] {
+            color: #174f86;
+            background: #e7f1ff;
+            border: 1px solid #8eafd4;
+            border-radius: 6px;
+            padding: 6px 10px;
+            display: inline-block;
+            font-weight: 700;
+        }
+
+        .year-end-insurance-proof a:hover,
+        .wrap a[href*="/certificate"]:hover {
+            background: #d6e7fc;
+            border-color: #426e9d;
+        }
+
         .year-end-detail-grid {
             display: grid;
             grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -20,7 +54,7 @@
             min-width: 0;
             border: 1px solid #d3dff0;
             border-radius: 8px;
-            background: #fff;
+            background: var(--admin-card-bg);
             padding: 10px 12px;
         }
 
@@ -78,7 +112,7 @@
             min-width: 0;
             border: 1px solid #d3dff0;
             border-radius: 8px;
-            background: #fff;
+            background: var(--admin-card-bg);
             padding: 10px 12px;
         }
 
@@ -90,15 +124,15 @@
         .year-end-insurance-list {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-            gap: 12px;
+            gap: 18px;
         }
 
         .year-end-insurance-item {
             min-width: 0;
-            border: 1px solid #d3dff0;
+            border: var(--admin-card-border);
             border-radius: 8px;
-            background: #fff;
-            padding: 10px;
+            background: var(--admin-card-bg);
+            padding: 14px;
         }
 
         .year-end-insurance-head {
@@ -106,7 +140,9 @@
             grid-template-columns: minmax(0, 1fr) auto;
             align-items: flex-start;
             gap: 8px;
-            margin-bottom: 8px;
+            margin-bottom: 12px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid var(--admin-divider-color);
         }
 
         .year-end-insurance-title {
@@ -153,7 +189,7 @@
         .year-end-insurance-proof {
             margin-top: 12px;
             padding-top: 10px;
-            border-top: 1px solid #e4e7ec;
+            border-top: 1px solid var(--admin-card-accent-color);
             font-size: 13px;
         }
 
@@ -192,7 +228,7 @@
             min-width: 0;
             border: 1px solid #cfd8e3;
             border-radius: 4px;
-            background: #fff;
+            background: var(--admin-card-bg);
             padding: 4px 6px;
             color: #111827;
             font-size: 13px;
@@ -203,6 +239,17 @@
         .year-end-hoken-field-wide {
             grid-column: 1 / -1;
         }
+
+        .year-end-birthday-value {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .year-end-birthday-value input { flex: 1 1 130px; }
+        .year-end-birthday-value span { white-space: nowrap; color: #254568; }
 
         .year-end-hoken-field-narrow input {
             max-width: 140px;
@@ -238,10 +285,16 @@
 
         .year-end-hoken-add {
             margin-top: 14px;
-            border: 1px dashed #a7b7cc;
+            border: 2px dashed #a7b7cc;
             border-radius: 8px;
-            background: #f8fafc;
+            background: var(--admin-card-muted-bg);
             padding: 10px;
+        }
+
+        .year-end-hoken-add[open] > summary,
+        #housing-loan-section details[open] > summary,
+        #previous-job-section details[open] > summary {
+            margin-bottom: 12px;
         }
 
         @media (max-width: 560px) {
@@ -290,7 +343,7 @@
             box-sizing: border-box;
             border: 1px solid #cfd8e3;
             border-radius: 4px;
-            background: #fff;
+            background: var(--admin-card-bg);
             padding: 2px 4px;
             font-size: 13px;
         }
@@ -418,8 +471,8 @@
             <h2 class="section-title">スタッフ申告内容の確認</h2>
             <p class="year-end-note">氏名・住所・生年月日・世帯主情報はスタッフマスタにしか無く上書きされたら戻せないため、下の表で現在の登録内容と申告内容を見比べ、証憑を確認したうえで「実データへ反映」してください。それ以外（扶養・配偶者・保険料控除・住宅ローン・前職・本人状況）はスタッフの保存と同時に実データへ反映済みです。詳細確認・修正は各項目のリンク先で行えます。</p>
 
-            @if ($application['personal_info_changed'] === 'あり')
-            <h3>本人情報（変更あり・マスタへの反映が必要）</h3>
+            @if ($application['personal_info_changed'] === 'あり' || !empty($nenTyo['name_change_certificate_file_path']) || !empty($nenTyo['address_change_certificate_file_path']))
+            <h3>本人情報（申告内容・添付の確認）</h3>
             <form method="post" action="{{ route('admin.work.year_end_adjustments.personal_info.update', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data">
                 @csrf
                 <div class="year-end-table-wrap f_size12">
@@ -438,8 +491,8 @@
                                 <td>{{ $staff['staff_name'] ?? '---' }}</td>
                                 <td><input type="text" name="new_staff_name" value="{{ $application['new_staff_name'] }}" maxlength="50"></td>
                                 <td rowspan="2">
-                                    @if ($application['name_change_certificate_original_name'] !== '')
-                                    <a href="{{ route('admin.work.year_end_adjustments.personal_info.certificate_file', ['applicationId' => $applicationId, 'type' => 'name']) }}" target="_blank" rel="noopener">{{ $application['name_change_certificate_original_name'] }}</a><br>
+                                    @if (!empty($nenTyo['name_change_certificate_file_path']))
+                                    <a href="{{ route('admin.work.year_end_adjustments.personal_info.certificate_file', ['applicationId' => $applicationId, 'type' => 'name']) }}" target="_blank" rel="noopener">{{ $application['name_change_certificate_original_name'] ?: '氏名変更の添付を開く' }}</a><br>
                                     @endif
                                     <input type="file" name="name_change_certificate_file" accept=".pdf,.jpg,.jpeg,.png">
                                 </td>
@@ -460,8 +513,8 @@
                                 <td>{{ $staff['address'] ?? '---' }}</td>
                                 <td><input type="text" name="new_address" value="{{ $application['new_address'] }}" maxlength="255"></td>
                                 <td rowspan="2">
-                                    @if ($application['address_change_certificate_original_name'] !== '')
-                                    <a href="{{ route('admin.work.year_end_adjustments.personal_info.certificate_file', ['applicationId' => $applicationId, 'type' => 'address']) }}" target="_blank" rel="noopener">{{ $application['address_change_certificate_original_name'] }}</a><br>
+                                    @if (!empty($nenTyo['address_change_certificate_file_path']))
+                                    <a href="{{ route('admin.work.year_end_adjustments.personal_info.certificate_file', ['applicationId' => $applicationId, 'type' => 'address']) }}" target="_blank" rel="noopener">{{ $application['address_change_certificate_original_name'] ?: '住所変更の添付を開く' }}</a><br>
                                     @endif
                                     <input type="file" name="address_change_certificate_file" accept=".pdf,.jpg,.jpeg,.png">
                                 </td>
@@ -493,6 +546,9 @@
             @endif
 
             <h3 style="margin-top:16px;">その他の申告内容（実データ反映済み・各リンク先で確認・修正）</h3>
+            @if (!empty($nenTyo['disability_certificate_file_path']))
+            <p><a href="{{ route('admin.work.year_end_adjustments.personal_info.certificate_file', ['applicationId' => $applicationId, 'type' => 'disability']) }}" target="_blank" rel="noopener" class="btn btn-outline">本人の障害者手帳を開く{{ !empty($nenTyo['disability_certificate_original_name']) ? '（'.$nenTyo['disability_certificate_original_name'].'）' : '' }}</a></p>
+            @endif
             @php
             $statusIcon = fn(string $key) => '<span class="year-end-changed-badge ' . ($application[$key] === 'あり' ? 'is-changed">●変更あり' : 'is-unchanged">変更なし') . '</span>';
             @endphp
@@ -642,11 +698,11 @@
                 @forelse ($fuyoRows as $row)
                 @php
                 $fuyoNo = (int) ($row['fuyo_no'] ?? 0);
-                $fuyoBirthdayInput = substr((string) ($row['fuyo_birthday'] ?? ''), 0, 10);
+                $fuyoBirthdayInput = str_replace('/', '-', substr((string) ($row['fuyo_birthday'] ?? ''), 0, 10));
                 $fuyoIncomeInput = str_replace(',', '', (string) ($row['fuyo_shunyu'] ?? ''));
                 @endphp
                 <article class="year-end-insurance-item">
-                    <form method="post" action="{{ route('admin.work.year_end_adjustments.fuyo.update', ['applicationId' => $applicationId, 'fuyoNo' => $fuyoNo]) }}" enctype="multipart/form-data" class="year-end-hoken-form">
+                    <form method="post" action="{{ route('admin.work.year_end_adjustments.fuyo.update', ['applicationId' => $applicationId, 'fuyoNo' => $fuyoNo]) }}" enctype="multipart/form-data" class="year-end-hoken-form" onsubmit="this.elements.fuyo_shunyu.value = this.elements.fuyo_shunyu.value.replace(/,/g, '');">
                         @csrf
                         <div class="year-end-insurance-head">
                             <div>
@@ -670,7 +726,12 @@
                             </label>
                             <label class="year-end-hoken-field">
                                 生年月日
-                                <input type="date" name="fuyo_birthday" value="{{ $fuyoBirthdayInput }}">
+                                <div class="year-end-birthday-value">
+                                    <input type="date" name="fuyo_birthday" value="{{ $fuyoBirthdayInput }}">
+                                    @if ($fuyoBirthdayInput !== '')
+                                    <span title="{{ $targetYear }}年12月31日時点">{{ app(\App\Services\Admin\V2\YearEndAdjustment\YearEndCalculationService::class)->ageAtYearEnd($fuyoBirthdayInput, $targetYear) }}歳</span>
+                                    @endif
+                                </div>
                             </label>
                             <label class="year-end-hoken-field">
                                 性別
@@ -690,7 +751,7 @@
                             </label>
                             <label class="year-end-hoken-field year-end-hoken-field-narrow">
                                 年間収入見込み
-                                <input type="number" name="fuyo_shunyu" value="{{ $fuyoIncomeInput }}" step="1">
+                                <input type="text" inputmode="decimal" name="fuyo_shunyu" value="{{ $fuyoIncomeInput !== '' && is_numeric($fuyoIncomeInput) ? number_format((float) $fuyoIncomeInput, 0) : $fuyoIncomeInput }}">
                             </label>
                             <label class="year-end-hoken-field year-end-hoken-field-wide">
                                 住所
@@ -715,8 +776,8 @@
                         </div>
 
                         <div class="year-end-insurance-proof">
-                            @if (!empty($row['failure_certificate_original_name']))
-                            <a href="{{ route('admin.work.year_end_adjustments.fuyo.certificate_file', ['applicationId' => $applicationId, 'fuyoNo' => $fuyoNo]) }}" target="_blank" rel="noopener" class="btn btn-outline">障害者手帳を開く（{{ $row['failure_certificate_original_name'] }}）</a>
+                            @if (!empty($row['failure_certificate_file_path']))
+                            <a href="{{ route('admin.work.year_end_adjustments.fuyo.certificate_file', ['applicationId' => $applicationId, 'fuyoNo' => $fuyoNo]) }}" target="_blank" rel="noopener" class="btn btn-outline">障害者手帳を開く{{ !empty($row['failure_certificate_original_name']) ? '（'.$row['failure_certificate_original_name'].'）' : '' }}</a>
                             @else
                             <span class="year-end-proof-missing">障害者手帳の写し未添付</span>
                             @endif
@@ -859,8 +920,8 @@
                 @endforelse
             </div>
 
-            <div class="year-end-hoken-add">
-                <h3>保険情報を追加</h3>
+            <details class="year-end-hoken-add">
+                <summary class="btn btn-outline">保険情報を追加</summary>
                 <label class="year-end-hoken-field year-end-hoken-field-wide">
                     電子的控除証明書（XML）から自動入力
                     <input type="file" id="admin-hoken-xml-input" accept=".xml,text/xml,application/xml">
@@ -933,11 +994,22 @@
                         <button type="submit" class="btn btn-primary">追加</button>
                     </div>
                 </form>
-            </div>
+            </details>
         </section>
 
+        @php
+        // 保存済みの入力・添付があれば必ず開く。金額の初期値0だけは未入力として扱う。
+        $hasSectionValues = static fn(array $keys): bool => collect($keys)->contains(function ($key) use ($nenTyo) {
+            $value = trim((string) ($nenTyo[$key] ?? ''));
+            return $value !== '' && (!is_numeric($value) || (float) $value != 0);
+        });
+        $hasHousingLoan = $hasSectionValues(['jyu_kari_kou', 'jyu_kojyo_kubun', 'toku_kubun', 'koujyo_kubun_no', 'housing_loan_certificate_file_path', 'housing_loan_certificate_original_name']) || (int) ($nenTyo['housing_loan_changed'] ?? 0) === 1;
+        $hasPreviousJob = $hasSectionValues(['zen_syamei', 'zen_add', 'zen_tai_date', 'zen_shotoku', 'zen_syaho_kou', 'zen_kyuyo_tax', 'zen_bonus_tax', 'previous_job_certificate_file_path', 'previous_job_certificate_original_name']) || (int) ($nenTyo['previous_job_withholding_changed'] ?? 0) === 1 || (int) ($nenTyo['previous_job_already_submitted'] ?? 0) === 1;
+        @endphp
         <section class="panel" id="housing-loan-section">
             <h2 class="section-title">住宅ローン控除</h2>
+            <details @if($hasHousingLoan) open @endif>
+            <summary class="btn btn-outline">{{ $hasHousingLoan ? '住宅ローン控除の登録内容' : '住宅ローン控除を追加' }}</summary>
             <form method="post" action="{{ route('admin.work.year_end_adjustments.housing_loan.update', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data" class="year-end-hoken-form">
                 @csrf
                 <div class="year-end-hoken-edit-grid">
@@ -960,8 +1032,8 @@
                 </div>
 
                 <div class="year-end-insurance-proof">
-                    @if (($nenTyo['housing_loan_certificate_original_name'] ?? '') !== '')
-                    <a href="{{ route('admin.work.year_end_adjustments.housing_loan.certificate_file', ['applicationId' => $applicationId]) }}" target="_blank" rel="noopener" class="btn btn-outline">証明書を開く（{{ $nenTyo['housing_loan_certificate_original_name'] }}）</a>
+                    @if (!empty($nenTyo['housing_loan_certificate_file_path']))
+                    <a href="{{ route('admin.work.year_end_adjustments.housing_loan.certificate_file', ['applicationId' => $applicationId]) }}" target="_blank" rel="noopener" class="btn btn-outline">証明書を開く{{ !empty($nenTyo['housing_loan_certificate_original_name']) ? '（'.$nenTyo['housing_loan_certificate_original_name'].'）' : '' }}</a>
                     @else
                     <span class="year-end-proof-missing">証明書未添付</span>
                     @endif
@@ -976,10 +1048,16 @@
                     <button type="submit" class="btn btn-primary">保存</button>
                 </div>
             </form>
+            </details>
         </section>
 
         <section class="panel" id="previous-job-section">
             <h2 class="section-title">前職情報</h2>
+            <details @if($hasPreviousJob) open @endif>
+            <summary class="btn btn-outline">{{ $hasPreviousJob ? '前職の登録内容' : '前職情報を追加' }}</summary>
+            @if ((int) ($nenTyo['previous_job_already_submitted'] ?? 0) === 1)
+            <p class="year-end-note">源泉徴収票は入社時に提出済みと申告されています。保管書類も確認してください。</p>
+            @endif
             <form method="post" action="{{ route('admin.work.year_end_adjustments.previous_job.update', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data" class="year-end-hoken-form">
                 @csrf
                 <div class="year-end-hoken-edit-grid">
@@ -1014,8 +1092,8 @@
                 </div>
 
                 <div class="year-end-insurance-proof">
-                    @if (($nenTyo['previous_job_certificate_original_name'] ?? '') !== '')
-                    <a href="{{ route('admin.work.year_end_adjustments.previous_job.certificate_file', ['applicationId' => $applicationId]) }}" target="_blank" rel="noopener" class="btn btn-outline">証明書を開く（{{ $nenTyo['previous_job_certificate_original_name'] }}）</a>
+                    @if (!empty($nenTyo['previous_job_certificate_file_path']))
+                    <a href="{{ route('admin.work.year_end_adjustments.previous_job.certificate_file', ['applicationId' => $applicationId]) }}" target="_blank" rel="noopener" class="btn btn-outline">証明書を開く{{ !empty($nenTyo['previous_job_certificate_original_name']) ? '（'.$nenTyo['previous_job_certificate_original_name'].'）' : '' }}</a>
                     @else
                     <span class="year-end-proof-missing">証明書未添付</span>
                     @endif
@@ -1030,6 +1108,7 @@
                     <button type="submit" class="btn btn-primary">保存</button>
                 </div>
             </form>
+            </details>
         </section>
     </div>
 

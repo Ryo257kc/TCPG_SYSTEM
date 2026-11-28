@@ -136,7 +136,6 @@
     ['label' => '交通費', 'key' => 'commuting_total', 'type' => 'money'],
     ['label' => '調整控除', 'key' => 'adjustment_cost', 'type' => 'money'],
     ['label' => '支給合計', 'key' => 'supply_sum', 'type' => 'money', 'total' => true],
-    ['label' => '源泉徴収税額', 'key' => 'income_tax', 'type' => 'money'],
     ['label' => '立替経費', 'key' => 'cost_liquidation', 'type' => 'money'],
     ['label' => '差引支給額', 'key' => 'transfer_amount', 'type' => 'money', 'total' => true],
     ],

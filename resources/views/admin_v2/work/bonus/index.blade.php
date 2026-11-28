@@ -64,6 +64,13 @@
       flex: 1 1 0
     }
 
+    .bonus-result-col {
+      display: grid;
+      flex: 1 1 0;
+      gap: 6px;
+      min-width: 0;
+    }
+
     .bonus-sections .card {
       min-width: 0
     }
@@ -380,12 +387,20 @@
           ['label' => '振込残額', 'key' => 'transfer_balance', 'total' => false],
           ['label' => '振込額', 'key' => 'transfer_amount_calc', 'total' => true],
           ],
+          '会社負担' => [
+          ['label' => '雇用保険(事業所)', 'key' => 'koyou_office', 'total' => false, 'readonly' => true],
+          ['label' => '児童手当(事業所)', 'key' => 'jidou_office', 'total' => false, 'readonly' => true],
+          ['label' => '労災保険(事業所)', 'key' => 'rousai_office', 'total' => false, 'readonly' => true],
+          ],
           ];
           @endphp
           <div class="bonus-layout">
             <div class="bonus-main-col">
               <div class="bonus-sections bonus-sections-main">
                 @foreach ($editSections as $title => $items)
+                @if ($title === '結果')
+                <div class="bonus-result-col">
+                @endif
                 <section class="card">
                   <h3 class="section-title">{{ $title }}</h3>
                   <table class="kv">
@@ -406,6 +421,9 @@
                     @endforeach
                   </table>
                 </section>
+                @if ($title === '会社負担')
+                </div>
+                @endif
                 @endforeach
               </div>
 
