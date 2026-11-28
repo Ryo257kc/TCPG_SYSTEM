@@ -199,7 +199,7 @@
 
 <body>
     <header class="proof-toolbar">
-        <div class="proof-title">証明書プレビュー{{ $fileName !== '' ? '：'.$fileName : '' }}</div>
+        <div class="proof-title">{{ request()->integer('insurance_number') > 0 ? '保険'.request()->integer('insurance_number').'　' : '' }}証明書プレビュー{{ $fileName !== '' ? '：'.$fileName : '' }}</div>
         <div class="proof-actions">
             @if ($isImage)
             <button type="button" class="proof-button" data-rotate="-90">左回転</button>

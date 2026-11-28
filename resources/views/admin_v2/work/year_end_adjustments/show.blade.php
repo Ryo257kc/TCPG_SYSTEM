@@ -9,16 +9,16 @@
     <link rel="stylesheet" href="{{ asset('css/admin_v2/app-ui.css') }}">
     <link rel="stylesheet" href="{{ asset('css/admin_v2/data_table.css') }}">
     <style>
-        .wrap > .panel {
+        .wrap>.panel {
             border: var(--admin-card-border);
             background: var(--admin-surface-bg);
         }
 
-        .wrap > .panel + .panel {
+        .wrap>.panel+.panel {
             margin-top: 20px;
         }
 
-        .wrap > .panel > .section-title {
+        .wrap>.panel>.section-title {
             color: var(--admin-heading-color);
         }
 
@@ -248,8 +248,14 @@
             min-width: 0;
         }
 
-        .year-end-birthday-value input { flex: 1 1 130px; }
-        .year-end-birthday-value span { white-space: nowrap; color: #254568; }
+        .year-end-birthday-value input {
+            flex: 1 1 130px;
+        }
+
+        .year-end-birthday-value span {
+            white-space: nowrap;
+            color: #254568;
+        }
 
         .year-end-hoken-field-narrow input {
             max-width: 140px;
@@ -291,9 +297,9 @@
             padding: 10px;
         }
 
-        .year-end-hoken-add[open] > summary,
-        #housing-loan-section details[open] > summary,
-        #previous-job-section details[open] > summary {
+        .year-end-hoken-add[open]>summary,
+        #housing-loan-section details[open]>summary,
+        #previous-job-section details[open]>summary {
             margin-bottom: 12px;
         }
 
@@ -595,16 +601,16 @@
             @endif
 
             @if ($application['status'] === 'confirmed' && $application['personal_info_changed'] === 'あり')
-                @if ($application['needs_reflect'] ?? false)
-                <div class="actions">
-                    <form method="post" action="{{ route('admin.work.year_end_adjustments.reflect', ['applicationId' => $applicationId]) }}" onsubmit="return confirm('スタッフマスタ（氏名・生年月日・住所）へ反映します。扶養・配偶者・保険料控除・住宅ローン・前職・本人状況は既に実データへ反映済みです。よろしいですか？');">
-                        @csrf
-                        <button class="btn btn-primary" type="submit">実データへ反映</button>
-                    </form>
-                </div>
-                @else
-                <p>反映済み（{{ $application['reflected_at'] }}）</p>
-                @endif
+            @if ($application['needs_reflect'] ?? false)
+            <div class="actions">
+                <form method="post" action="{{ route('admin.work.year_end_adjustments.reflect', ['applicationId' => $applicationId]) }}" onsubmit="return confirm('スタッフマスタ（氏名・生年月日・住所）へ反映します。扶養・配偶者・保険料控除・住宅ローン・前職・本人状況は既に実データへ反映済みです。よろしいですか？');">
+                    @csrf
+                    <button class="btn btn-primary" type="submit">実データへ反映</button>
+                </form>
+            </div>
+            @else
+            <p>反映済み（{{ $application['reflected_at'] }}）</p>
+            @endif
             @endif
         </section>
         @endif
@@ -736,17 +742,17 @@
                             <label class="year-end-hoken-field">
                                 性別
                                 <select name="fuyo_sex">
-                                    <option value="" @selected(($row['fuyo_sex'] ?? '') === '')>選択</option>
-                                    <option value="男" @selected(($row['fuyo_sex'] ?? '') === '男')>男</option>
-                                    <option value="女" @selected(($row['fuyo_sex'] ?? '') === '女')>女</option>
+                                    <option value="" @selected(($row['fuyo_sex'] ?? '' )==='' )>選択</option>
+                                    <option value="男" @selected(($row['fuyo_sex'] ?? '' )==='男' )>男</option>
+                                    <option value="女" @selected(($row['fuyo_sex'] ?? '' )==='女' )>女</option>
                                 </select>
                             </label>
                             <label class="year-end-hoken-field">
                                 同居／別居
                                 <select name="kyojyu">
-                                    <option value="" @selected(($row['kyojyu'] ?? '') === '')>選択</option>
-                                    <option value="同居" @selected(($row['kyojyu'] ?? '') === '同居')>同居</option>
-                                    <option value="別居" @selected(($row['kyojyu'] ?? '') === '別居')>別居</option>
+                                    <option value="" @selected(($row['kyojyu'] ?? '' )==='' )>選択</option>
+                                    <option value="同居" @selected(($row['kyojyu'] ?? '' )==='同居' )>同居</option>
+                                    <option value="別居" @selected(($row['kyojyu'] ?? '' )==='別居' )>別居</option>
                                 </select>
                             </label>
                             <label class="year-end-hoken-field year-end-hoken-field-narrow">
@@ -766,11 +772,11 @@
                                 <input type="text" name="failure_judgment" value="{{ $row['failure_judgment'] ?? '' }}" maxlength="50">
                             </label>
                             <label class="year-end-hoken-field" style="flex-direction:row;align-items:center;gap:6px;">
-                                <input type="checkbox" name="deduction_target" value="1" @checked(((int) ($row['deduction_target'] ?? 0)) === 1)>
+                                <input type="checkbox" name="deduction_target" value="1" @checked(((int) ($row['deduction_target'] ?? 0))===1)>
                                 控除の対象にする
                             </label>
                             <label class="year-end-hoken-field" style="flex-direction:row;align-items:center;gap:6px;">
-                                <input type="checkbox" name="widow" value="1" @checked(((int) ($row['widow'] ?? 0)) === 1)>
+                                <input type="checkbox" name="widow" value="1" @checked(((int) ($row['widow'] ?? 0))===1)>
                                 寡婦・ひとり親に該当
                             </label>
                         </div>
@@ -804,6 +810,7 @@
             <div class="year-end-insurance-list">
                 @forelse ($hokenRows as $row)
                 @php
+                $insuranceNumber = $loop->iteration;
                 $company = $row['insurance_company'] ?? '';
                 $type = $row['insurance_type'] ?? '';
                 $category = $row['category'] ?? '';
@@ -824,11 +831,11 @@
                 }
                 @endphp
                 <article class="year-end-insurance-item">
-                    <form method="post" action="{{ route('admin.work.year_end_adjustments.hoken.update', ['applicationId' => $applicationId, 'hokenNo' => $row['hoken_no'] ?? 0]) }}" enctype="multipart/form-data" class="year-end-hoken-form">
+                    <form method="post" action="{{ route('admin.work.year_end_adjustments.hoken.update', ['applicationId' => $applicationId, 'hokenNo' => $row['hoken_no'] ?? 0]) }}" enctype="multipart/form-data" class="year-end-hoken-form" onsubmit="this.elements.declared_amount.value = this.elements.declared_amount.value.replace(/,/g, '');">
                         @csrf
                         <div class="year-end-insurance-head">
                             <div>
-                                <div class="year-end-insurance-title">{{ $company !== '' ? $company : '保険会社未入力' }}</div>
+                                <div class="year-end-insurance-title">保険{{ $insuranceNumber }}　{{ $company !== '' ? $company : '保険会社未入力' }}</div>
                                 <div class="year-end-insurance-meta">
                                     No.{{ $row['hoken_no'] ?? '---' }} / {{ $row['insurance_year'] ?? $targetYear }} / {{ $type !== '' ? $type : '種類未入力' }} / {{ ((int) ($row['checked_flag'] ?? 0)) === 1 ? '確認済' : '未確認' }}
                                 </div>
@@ -865,7 +872,7 @@
                             </label>
                             <label class="year-end-hoken-field year-end-hoken-field-narrow">
                                 申告額
-                                <input type="number" name="declared_amount" value="{{ str_replace(',', '', $amount) }}" step="1">
+                                <input type="text" inputmode="decimal" name="declared_amount" value="{{ $amount !== '' && is_numeric(str_replace(',', '', (string) $amount)) ? number_format((float) str_replace(',', '', (string) $amount), 0) : $amount }}">
                             </label>
                             <label class="year-end-hoken-field">
                                 保険期間
@@ -895,7 +902,7 @@
 
                         <div class="year-end-insurance-proof">
                             @if ($proofUrl !== '')
-                            <a href="{{ route('admin.work.year_end_adjustments.hoken.certificate_preview', ['applicationId' => $applicationId, 'hokenNo' => $row['hoken_no'] ?? 0]) }}" target="_blank" rel="noopener" class="btn btn-outline">証明書を開く{{ $proofName !== '' ? ' ('.$proofName.')' : '' }}</a>
+                            <a href="{{ route('admin.work.year_end_adjustments.hoken.certificate_preview', ['applicationId' => $applicationId, 'hokenNo' => $row['hoken_no'] ?? 0, 'insurance_number' => $insuranceNumber]) }}" target="_blank" rel="noopener" class="btn btn-outline">保険{{ $insuranceNumber }} 証明書を開く{{ $proofName !== '' ? ' ('.$proofName.')' : '' }}</a>
                             @else
                             <span class="year-end-proof-missing">証明書未添付</span>
                             @endif
@@ -928,7 +935,7 @@
                 </label>
                 <p class="year-end-note" id="admin-hoken-xml-status"></p>
                 <p class="year-end-note">保険会社等から届いた証明書がXML形式の場合、ここに選択すると内容を読み取ります（証明書が本人ではなく事務所へ直接届いた場合用）。契約が1件なら下のフォームに自動入力するので内容を確認して「追加」を押してください。複数契約が入っている場合は、確認を挟まずまとめて全件登録します。</p>
-                <form method="post" action="{{ route('admin.work.year_end_adjustments.hoken.create', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data" class="year-end-hoken-form" id="admin-hoken-add-form">
+                <form method="post" action="{{ route('admin.work.year_end_adjustments.hoken.create', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data" class="year-end-hoken-form" id="admin-hoken-add-form" onsubmit="this.elements.declared_amount.value = this.elements.declared_amount.value.replace(/,/g, '');">
                     @csrf
                     <div class="year-end-hoken-edit-grid">
                         <label class="year-end-hoken-field">
@@ -959,7 +966,7 @@
                         </label>
                         <label class="year-end-hoken-field year-end-hoken-field-narrow">
                             申告額
-                            <input type="number" name="declared_amount" step="1">
+                            <input type="text" inputmode="decimal" name="declared_amount">
                         </label>
                         <label class="year-end-hoken-field">
                             保険期間
@@ -1000,8 +1007,8 @@
         @php
         // 保存済みの入力・添付があれば必ず開く。金額の初期値0だけは未入力として扱う。
         $hasSectionValues = static fn(array $keys): bool => collect($keys)->contains(function ($key) use ($nenTyo) {
-            $value = trim((string) ($nenTyo[$key] ?? ''));
-            return $value !== '' && (!is_numeric($value) || (float) $value != 0);
+        $value = trim((string) ($nenTyo[$key] ?? ''));
+        return $value !== '' && (!is_numeric($value) || (float) $value != 0);
         });
         $hasHousingLoan = $hasSectionValues(['jyu_kari_kou', 'jyu_kojyo_kubun', 'toku_kubun', 'koujyo_kubun_no', 'housing_loan_certificate_file_path', 'housing_loan_certificate_original_name']) || (int) ($nenTyo['housing_loan_changed'] ?? 0) === 1;
         $hasPreviousJob = $hasSectionValues(['zen_syamei', 'zen_add', 'zen_tai_date', 'zen_shotoku', 'zen_syaho_kou', 'zen_kyuyo_tax', 'zen_bonus_tax', 'previous_job_certificate_file_path', 'previous_job_certificate_original_name']) || (int) ($nenTyo['previous_job_withholding_changed'] ?? 0) === 1 || (int) ($nenTyo['previous_job_already_submitted'] ?? 0) === 1;
@@ -1009,105 +1016,105 @@
         <section class="panel" id="housing-loan-section">
             <h2 class="section-title">住宅ローン控除</h2>
             <details @if($hasHousingLoan) open @endif>
-            <summary class="btn btn-outline">{{ $hasHousingLoan ? '住宅ローン控除の登録内容' : '住宅ローン控除を追加' }}</summary>
-            <form method="post" action="{{ route('admin.work.year_end_adjustments.housing_loan.update', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data" class="year-end-hoken-form">
-                @csrf
-                <div class="year-end-hoken-edit-grid">
-                    <label class="year-end-hoken-field year-end-hoken-field-narrow">
-                        控除額
-                        <input type="number" name="housing_loan_declared_amount" value="{{ str_replace(',', '', (string) ($nenTyo['jyu_kari_kou'] ?? '')) }}" step="1">
-                    </label>
-                    <label class="year-end-hoken-field">
-                        住宅控除区分
-                        <input type="text" name="jyu_kojyo_kubun" value="{{ $nenTyo['jyu_kojyo_kubun'] ?? '' }}" maxlength="50">
-                    </label>
-                    <label class="year-end-hoken-field">
-                        特定取得区分
-                        <input type="text" name="toku_kubun" value="{{ $nenTyo['toku_kubun'] ?? '' }}" maxlength="50">
-                    </label>
-                    <label class="year-end-hoken-field">
-                        控除区分番号
-                        <input type="text" name="koujyo_kubun_no" value="{{ $nenTyo['koujyo_kubun_no'] ?? '' }}" maxlength="50">
-                    </label>
-                </div>
+                <summary class="btn btn-outline">{{ $hasHousingLoan ? '住宅ローン控除の登録内容' : '住宅ローン控除を追加' }}</summary>
+                <form method="post" action="{{ route('admin.work.year_end_adjustments.housing_loan.update', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data" class="year-end-hoken-form">
+                    @csrf
+                    <div class="year-end-hoken-edit-grid">
+                        <label class="year-end-hoken-field year-end-hoken-field-narrow">
+                            控除額
+                            <input type="number" name="housing_loan_declared_amount" value="{{ str_replace(',', '', (string) ($nenTyo['jyu_kari_kou'] ?? '')) }}" step="1">
+                        </label>
+                        <label class="year-end-hoken-field">
+                            住宅控除区分
+                            <input type="text" name="jyu_kojyo_kubun" value="{{ $nenTyo['jyu_kojyo_kubun'] ?? '' }}" maxlength="50">
+                        </label>
+                        <label class="year-end-hoken-field">
+                            特定取得区分
+                            <input type="text" name="toku_kubun" value="{{ $nenTyo['toku_kubun'] ?? '' }}" maxlength="50">
+                        </label>
+                        <label class="year-end-hoken-field">
+                            控除区分番号
+                            <input type="text" name="koujyo_kubun_no" value="{{ $nenTyo['koujyo_kubun_no'] ?? '' }}" maxlength="50">
+                        </label>
+                    </div>
 
-                <div class="year-end-insurance-proof">
-                    @if (!empty($nenTyo['housing_loan_certificate_file_path']))
-                    <a href="{{ route('admin.work.year_end_adjustments.housing_loan.certificate_file', ['applicationId' => $applicationId]) }}" target="_blank" rel="noopener" class="btn btn-outline">証明書を開く{{ !empty($nenTyo['housing_loan_certificate_original_name']) ? '（'.$nenTyo['housing_loan_certificate_original_name'].'）' : '' }}</a>
-                    @else
-                    <span class="year-end-proof-missing">証明書未添付</span>
-                    @endif
-                </div>
+                    <div class="year-end-insurance-proof">
+                        @if (!empty($nenTyo['housing_loan_certificate_file_path']))
+                        <a href="{{ route('admin.work.year_end_adjustments.housing_loan.certificate_file', ['applicationId' => $applicationId]) }}" target="_blank" rel="noopener" class="btn btn-outline">証明書を開く{{ !empty($nenTyo['housing_loan_certificate_original_name']) ? '（'.$nenTyo['housing_loan_certificate_original_name'].'）' : '' }}</a>
+                        @else
+                        <span class="year-end-proof-missing">証明書未添付</span>
+                        @endif
+                    </div>
 
-                <label class="year-end-hoken-field">
-                    証明書添付（差し替える場合のみ選択）
-                    <input type="file" name="certificate_file" accept=".pdf,.jpg,.jpeg,.png">
-                </label>
+                    <label class="year-end-hoken-field">
+                        証明書添付（差し替える場合のみ選択）
+                        <input type="file" name="certificate_file" accept=".pdf,.jpg,.jpeg,.png">
+                    </label>
 
-                <div class="year-end-hoken-actions">
-                    <button type="submit" class="btn btn-primary">保存</button>
-                </div>
-            </form>
+                    <div class="year-end-hoken-actions">
+                        <button type="submit" class="btn btn-primary">保存</button>
+                    </div>
+                </form>
             </details>
         </section>
 
         <section class="panel" id="previous-job-section">
             <h2 class="section-title">前職情報</h2>
             <details @if($hasPreviousJob) open @endif>
-            <summary class="btn btn-outline">{{ $hasPreviousJob ? '前職の登録内容' : '前職情報を追加' }}</summary>
-            @if ((int) ($nenTyo['previous_job_already_submitted'] ?? 0) === 1)
-            <p class="year-end-note">源泉徴収票は入社時に提出済みと申告されています。保管書類も確認してください。</p>
-            @endif
-            <form method="post" action="{{ route('admin.work.year_end_adjustments.previous_job.update', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data" class="year-end-hoken-form">
-                @csrf
-                <div class="year-end-hoken-edit-grid">
+                <summary class="btn btn-outline">{{ $hasPreviousJob ? '前職の登録内容' : '前職情報を追加' }}</summary>
+                @if ((int) ($nenTyo['previous_job_already_submitted'] ?? 0) === 1)
+                <p class="year-end-note">源泉徴収票は入社時に提出済みと申告されています。保管書類も確認してください。</p>
+                @endif
+                <form method="post" action="{{ route('admin.work.year_end_adjustments.previous_job.update', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data" class="year-end-hoken-form">
+                    @csrf
+                    <div class="year-end-hoken-edit-grid">
+                        <label class="year-end-hoken-field">
+                            前職の会社名
+                            <input type="text" name="zen_syamei" value="{{ $nenTyo['zen_syamei'] ?? '' }}" maxlength="60">
+                        </label>
+                        <label class="year-end-hoken-field year-end-hoken-field-wide">
+                            前職の所在地
+                            <input type="text" name="zen_add" value="{{ $nenTyo['zen_add'] ?? '' }}" maxlength="120">
+                        </label>
+                        <label class="year-end-hoken-field">
+                            退職日
+                            <input type="date" name="zen_tai_date" value="{{ substr((string) ($nenTyo['zen_tai_date'] ?? ''), 0, 10) }}">
+                        </label>
+                        <label class="year-end-hoken-field year-end-hoken-field-narrow">
+                            前職の給与収入額
+                            <input type="number" name="zen_shotoku" value="{{ str_replace(',', '', (string) ($nenTyo['zen_shotoku'] ?? '')) }}" step="1">
+                        </label>
+                        <label class="year-end-hoken-field year-end-hoken-field-narrow">
+                            前職の社会保険料等
+                            <input type="number" name="zen_syaho_kou" value="{{ str_replace(',', '', (string) ($nenTyo['zen_syaho_kou'] ?? '')) }}" step="1">
+                        </label>
+                        <label class="year-end-hoken-field year-end-hoken-field-narrow">
+                            前職の源泉徴収税額
+                            <input type="number" name="zen_kyuyo_tax" value="{{ str_replace(',', '', (string) ($nenTyo['zen_kyuyo_tax'] ?? '')) }}" step="1">
+                        </label>
+                        <label class="year-end-hoken-field year-end-hoken-field-narrow">
+                            前職の賞与分源泉徴収税額
+                            <input type="number" name="zen_bonus_tax" value="{{ str_replace(',', '', (string) ($nenTyo['zen_bonus_tax'] ?? '')) }}" step="1">
+                        </label>
+                    </div>
+
+                    <div class="year-end-insurance-proof">
+                        @if (!empty($nenTyo['previous_job_certificate_file_path']))
+                        <a href="{{ route('admin.work.year_end_adjustments.previous_job.certificate_file', ['applicationId' => $applicationId]) }}" target="_blank" rel="noopener" class="btn btn-outline">証明書を開く{{ !empty($nenTyo['previous_job_certificate_original_name']) ? '（'.$nenTyo['previous_job_certificate_original_name'].'）' : '' }}</a>
+                        @else
+                        <span class="year-end-proof-missing">証明書未添付</span>
+                        @endif
+                    </div>
+
                     <label class="year-end-hoken-field">
-                        前職の会社名
-                        <input type="text" name="zen_syamei" value="{{ $nenTyo['zen_syamei'] ?? '' }}" maxlength="60">
+                        証明書添付（差し替える場合のみ選択）
+                        <input type="file" name="certificate_file" accept=".pdf,.jpg,.jpeg,.png">
                     </label>
-                    <label class="year-end-hoken-field year-end-hoken-field-wide">
-                        前職の所在地
-                        <input type="text" name="zen_add" value="{{ $nenTyo['zen_add'] ?? '' }}" maxlength="120">
-                    </label>
-                    <label class="year-end-hoken-field">
-                        退職日
-                        <input type="date" name="zen_tai_date" value="{{ substr((string) ($nenTyo['zen_tai_date'] ?? ''), 0, 10) }}">
-                    </label>
-                    <label class="year-end-hoken-field year-end-hoken-field-narrow">
-                        前職の給与収入額
-                        <input type="number" name="zen_shotoku" value="{{ str_replace(',', '', (string) ($nenTyo['zen_shotoku'] ?? '')) }}" step="1">
-                    </label>
-                    <label class="year-end-hoken-field year-end-hoken-field-narrow">
-                        前職の社会保険料等
-                        <input type="number" name="zen_syaho_kou" value="{{ str_replace(',', '', (string) ($nenTyo['zen_syaho_kou'] ?? '')) }}" step="1">
-                    </label>
-                    <label class="year-end-hoken-field year-end-hoken-field-narrow">
-                        前職の源泉徴収税額
-                        <input type="number" name="zen_kyuyo_tax" value="{{ str_replace(',', '', (string) ($nenTyo['zen_kyuyo_tax'] ?? '')) }}" step="1">
-                    </label>
-                    <label class="year-end-hoken-field year-end-hoken-field-narrow">
-                        前職の賞与分源泉徴収税額
-                        <input type="number" name="zen_bonus_tax" value="{{ str_replace(',', '', (string) ($nenTyo['zen_bonus_tax'] ?? '')) }}" step="1">
-                    </label>
-                </div>
 
-                <div class="year-end-insurance-proof">
-                    @if (!empty($nenTyo['previous_job_certificate_file_path']))
-                    <a href="{{ route('admin.work.year_end_adjustments.previous_job.certificate_file', ['applicationId' => $applicationId]) }}" target="_blank" rel="noopener" class="btn btn-outline">証明書を開く{{ !empty($nenTyo['previous_job_certificate_original_name']) ? '（'.$nenTyo['previous_job_certificate_original_name'].'）' : '' }}</a>
-                    @else
-                    <span class="year-end-proof-missing">証明書未添付</span>
-                    @endif
-                </div>
-
-                <label class="year-end-hoken-field">
-                    証明書添付（差し替える場合のみ選択）
-                    <input type="file" name="certificate_file" accept=".pdf,.jpg,.jpeg,.png">
-                </label>
-
-                <div class="year-end-hoken-actions">
-                    <button type="submit" class="btn btn-primary">保存</button>
-                </div>
-            </form>
+                    <div class="year-end-hoken-actions">
+                        <button type="submit" class="btn btn-primary">保存</button>
+                    </div>
+                </form>
             </details>
         </section>
     </div>
@@ -1246,7 +1253,10 @@
                     },
                 }).then(function(res) {
                     return res.json().then(function(data) {
-                        return { ok: res.ok, data: data };
+                        return {
+                            ok: res.ok,
+                            data: data
+                        };
                     });
                 }).then(function(result) {
                     if (!result.ok) {

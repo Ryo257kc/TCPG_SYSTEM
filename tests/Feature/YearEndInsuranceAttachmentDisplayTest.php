@@ -22,6 +22,39 @@ class YearEndInsuranceAttachmentDisplayTest extends TestCase
         ])->render();
     }
 
+    public function test_admin_insurance_amounts_show_commas_and_strip_them_on_submit(): void
+    {
+        $html = $this->renderAdmin([], [
+            ['hoken_no' => 1, 'declared_amount' => '130,003'],
+            ['hoken_no' => 2, 'declared_amount' => '250000'],
+        ]);
+        self::assertStringContainsString('name="declared_amount" value="130,003"', $html);
+        self::assertStringContainsString('name="declared_amount" value="250,000"', $html);
+        self::assertSame(3, substr_count($html, "this.elements.declared_amount.value.replace(/,/g, '')"));
+        self::assertStringNotContainsString('type="number" name="declared_amount"', $html);
+    }
+
+    public function test_admin_insurance_numbers_follow_list_order_and_are_passed_to_preview(): void
+    {
+        $html = $this->renderAdmin([], [
+            ['hoken_no' => 20, 'insurance_company' => '保険会社A', 'declared_amount' => 100, 'certificate_file_path' => 'a.pdf'],
+            ['hoken_no' => 80, 'insurance_company' => '保険会社B', 'declared_amount' => 200, 'certificate_file_path' => 'b.pdf'],
+        ]);
+        self::assertStringContainsString('保険1　保険会社A', $html);
+        self::assertStringContainsString('保険2　保険会社B', $html);
+        self::assertStringContainsString('/hoken/20/certificate-preview?insurance_number=1', $html);
+        self::assertStringContainsString('/hoken/80/certificate-preview?insurance_number=2', $html);
+        self::assertStringContainsString('保険1 証明書を開く', $html);
+        $this->app->instance('request', \Illuminate\Http\Request::create('/?insurance_number=2'));
+        $preview = view('admin_v2.work.year_end_adjustments.certificate_preview', [
+            'fileName' => 'b.pdf', 'fileUrl' => '/b.pdf', 'extension' => 'pdf',
+            'isImage' => false, 'isPdf' => true, 'isXml' => false,
+            'xmlParsed' => null, 'signatureVerification' => null,
+            'hokenNo' => 80, 'applicationId' => 1, 'targetYear' => 2026,
+        ])->render();
+        self::assertStringContainsString('保険2　証明書プレビュー：b.pdf', $preview);
+    }
+
     public function test_admin_dependent_birthdays_use_valid_date_input_format(): void
     {
         $html = $this->renderAdmin([], [], [
