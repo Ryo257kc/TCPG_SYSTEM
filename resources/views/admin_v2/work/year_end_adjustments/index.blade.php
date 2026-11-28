@@ -287,6 +287,10 @@
                     <div class="year-end-summary-value">{{ $statusCounts['confirmed'] }}</div>
                 </div>
                 <div class="year-end-summary-item">
+                    <div class="year-end-summary-label">確定済</div>
+                    <div class="year-end-summary-value">{{ $statusCounts['finalized'] ?? 0 }}</div>
+                </div>
+                <div class="year-end-summary-item">
                     <div class="year-end-summary-label">対象外</div>
                     <div class="year-end-summary-value">{{ $statusCounts['excluded'] }}</div>
                 </div>
@@ -329,17 +333,20 @@
                                 @if ($row['application_id'] !== '')
                                 <div class="year-end-actions">
                                     <a href="{{ route('admin.work.year_end_adjustments.show', ['applicationId' => $row['application_id']]) }}" class="btn btn-outline">詳細</a>
+                                    @if (!in_array($row['status'], ['confirmed', 'finalized'], true))
                                     <form method="post" action="{{ route('admin.work.year_end_adjustments.update_status') }}" class="year-end-status-form">
                                         @csrf
                                         <input type="hidden" name="application_id" value="{{ $row['application_id'] }}">
                                         <input type="hidden" name="target_year" value="{{ $targetYear }}">
                                         <select name="status">
                                             @foreach ($statusOptions as $value => $label)
+                                            @continue($value === 'finalized')
                                             <option value="{{ $value }}" @selected($row['status'] === $value)>{{ $label }}</option>
                                             @endforeach
                                         </select>
                                         <button type="submit" class="btn btn-outline">保存</button>
                                     </form>
+                                    @endif
                                     @if ($row['can_delete'])
                                     <form method="post" action="{{ route('admin.work.year_end_adjustments.delete_target') }}" class="year-end-delete-form" onsubmit="return confirm('{{ $row['staff_name'] !== '' ? $row['staff_name'] : $row['staff_id'] }} を年調対象者から削除します。よろしいですか？');">
                                         @csrf

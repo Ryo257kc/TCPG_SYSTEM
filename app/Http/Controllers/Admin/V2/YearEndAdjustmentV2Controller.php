@@ -59,6 +59,7 @@ class YearEndAdjustmentV2Controller extends Controller
             'submitted' => 0,
             'returned' => 0,
             'confirmed' => 0,
+            'finalized' => 0,
             'excluded' => 0,
             'retired' => 0,
             'otsu' => 0,
@@ -338,20 +339,23 @@ class YearEndAdjustmentV2Controller extends Controller
     }
 
     /**
-     * 年調計算結果（mx_nen_tyo.edit_lock）の確定／確定解除トグル。給与画面のconfirm/bonusConfirm
-     * と同じ「今の値を反転させるだけ」の方式。これまでこの画面にはedit_lockを1にする操作が
-     * 一切無く（新規作成時に0を入れるだけ）、既存の処理済みレコードはすべて旧システムからの
-     * 移行データだった。
+     * 計算確定だけを切り替える。内容確認後に確定でき、解除しても内容確認済みは維持する。
      */
     public function toggleNenTyoLock(int $applicationId)
     {
         $nenTyoNo = $applicationId;
-        $nenTyoRow = DB::connection('sqlsrv_payroll')->table('dbo.mx_nen_tyo')->where('nen_tyo_no', $nenTyoNo)->first(['edit_lock']);
+        $nenTyoRow = DB::connection('sqlsrv_payroll')->table('dbo.mx_nen_tyo')->where('nen_tyo_no', $nenTyoNo)->first();
         abort_unless($nenTyoRow, 404);
 
         $next = ((int) ($nenTyoRow->edit_lock ?? 0)) === 1 ? 0 : 1;
-
-        DB::connection('sqlsrv_payroll')->table('dbo.mx_nen_tyo')->where('nen_tyo_no', $nenTyoNo)->update(['edit_lock' => $next]);
+        if ($next === 1 && $this->resolveApplicationStatus($nenTyoRow) !== 'confirmed') {
+            return response()->json(['ok' => false, 'message' => '先に申告内容を確認済みにしてください。'], 422);
+        }
+        $payload = ['edit_lock' => $next];
+        if ($next === 0 && $this->resolveApplicationStatus($nenTyoRow) === 'finalized') {
+            $payload['application_status'] = 'confirmed';
+        }
+        DB::connection('sqlsrv_payroll')->table('dbo.mx_nen_tyo')->where('nen_tyo_no', $nenTyoNo)->update($payload);
 
         return response()->json(['ok' => true, 'edit_lock' => $next]);
     }
@@ -2578,23 +2582,37 @@ class YearEndAdjustmentV2Controller extends Controller
         $staffId = trim((string) $application->staff_id);
         $targetYear = (int) \Carbon\Carbon::parse($application->year_end)->format('Y');
 
-        // 保険料控除はステージングを介さずmx_hokenへ直書きされているため、確認済みボタンで
-        // 対象スタッフ・年のmx_hoken行を一括でchecked_flag=1にする（既存の未使用カラムを再利用）。
-        DB::connection('sqlsrv_payroll')
-            ->table('dbo.mx_hoken')
-            ->where('insurance_staff_no', $staffId)
-            ->whereYear('insurance_year', $targetYear)
-            ->update(['checked_flag' => 1]);
+        DB::connection('sqlsrv_payroll')->transaction(function () use ($staffId, $targetYear, $applicationId): void {
+            // 保険の内容確認と計算確定は独立。ここではedit_lockを変更しない。
+            DB::connection('sqlsrv_payroll')
+                ->table('dbo.mx_hoken')
+                ->where('insurance_staff_no', $staffId)
+                ->whereYear('insurance_year', $targetYear)
+                ->update(['checked_flag' => 1]);
 
-        // 申請の確認済み＝年調計算そのものの確定でもある。同じ行なので1回のUPDATEで連動する。
-        DB::connection('sqlsrv_payroll')
-            ->table('dbo.mx_nen_tyo')
-            ->where('nen_tyo_no', $applicationId)
-            ->update(['application_status' => 'confirmed', 'confirmed_at' => now(), 'edit_lock' => 1]);
+            DB::connection('sqlsrv_payroll')
+                ->table('dbo.mx_nen_tyo')
+                ->where('nen_tyo_no', $applicationId)
+                ->update(['application_status' => 'confirmed', 'confirmed_at' => now()]);
+        });
 
         return redirect()
             ->route('admin.work.year_end_adjustments.show', ['applicationId' => $applicationId])
             ->with('status', '確認済みにしました。');
+    }
+
+    public function unconfirmApplication(int $applicationId): RedirectResponse
+    {
+        [$application, $staffId, $targetYear] = $this->yearEndApplicationContext($applicationId);
+        abort_unless($this->resolveApplicationStatus($application) === 'confirmed' && (int) ($application->edit_lock ?? 0) !== 1, 409, '計算の確定を解除してから内容確認を解除してください。');
+        DB::connection('sqlsrv_payroll')->transaction(function () use ($applicationId, $staffId, $targetYear): void {
+            DB::connection('sqlsrv_payroll')->table('dbo.mx_hoken')
+                ->where('insurance_staff_no', $staffId)->whereYear('insurance_year', $targetYear)
+                ->update(['checked_flag' => 0]);
+            DB::connection('sqlsrv_payroll')->table('dbo.mx_nen_tyo')->where('nen_tyo_no', $applicationId)
+                ->update(['application_status' => 'submitted', 'confirmed_at' => null]);
+        });
+        return redirect()->route('admin.work.year_end_adjustments.show', ['applicationId' => $applicationId])->with('status', '内容確認を解除しました。');
     }
 
     public function returnApplication(Request $request, int $applicationId): RedirectResponse
@@ -2610,21 +2628,16 @@ class YearEndAdjustmentV2Controller extends Controller
         abort_unless($application, 404);
 
         $currentStatus = $this->resolveApplicationStatus($application);
-        if (!in_array($currentStatus, ['submitted', 'confirmed'], true)) {
+        if ($currentStatus !== 'submitted' || (int) ($application->edit_lock ?? 0) === 1) {
             return redirect()
                 ->route('admin.work.year_end_adjustments.show', ['applicationId' => $applicationId])
-                ->with('status', '提出済み・確認済みの申請のみ差し戻せます。');
+                ->with('status', '内容確認・計算確定を解除してから差し戻してください。');
         }
 
         $updateValues = [
             'application_status' => 'returned',
             'return_note' => $values['return_note'],
         ];
-
-        // 確認済み・反映済みからの差し戻し（是正等）は、年調計算のロックも解除する
-        if ($currentStatus !== 'submitted') {
-            $updateValues['edit_lock'] = 0;
-        }
 
         DB::connection('sqlsrv_payroll')
             ->table('dbo.mx_nen_tyo')
@@ -2734,6 +2747,15 @@ class YearEndAdjustmentV2Controller extends Controller
                 ->route('admin.work.year_end_adjustments', ['target_year' => $targetYear])
                 ->with('status', '選択された状態が正しくありません。');
         }
+
+        $application = DB::connection('sqlsrv_payroll')->table('dbo.mx_nen_tyo')
+            ->where('nen_tyo_no', (int) $values['application_id'])->whereYear('year_end', $targetYear)->first();
+        abort_unless($application, 404);
+        if ((int) ($application->edit_lock ?? 0) === 1 || in_array($this->resolveApplicationStatus($application), ['confirmed', 'finalized'], true) || $status === 'finalized') {
+            return redirect()->route('admin.work.year_end_adjustments', ['target_year' => $targetYear])
+                ->with('status', '確認・確定の変更は詳細画面の専用ボタンから行ってください。');
+        }
+        if ($status === 'confirmed') return $this->confirmApplication((int) $values['application_id']);
 
         $affected = DB::connection('sqlsrv_payroll')
             ->table('dbo.mx_nen_tyo')
@@ -2944,7 +2966,7 @@ class YearEndAdjustmentV2Controller extends Controller
 
     public function createHoken(Request $request, int $applicationId): RedirectResponse|JsonResponse
     {
-        [$application, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId);
+        [$application, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId, true);
 
         $values = $this->validateHokenValues($request);
         $payload = $this->hokenPayload($values);
@@ -2971,7 +2993,7 @@ class YearEndAdjustmentV2Controller extends Controller
 
     public function updateHoken(Request $request, int $applicationId, int $hokenNo): RedirectResponse
     {
-        [$application, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId);
+        [$application, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId, true);
         $existing = $this->hokenRowOrFail($hokenNo, $staffId, $targetYear);
 
         $values = $this->validateHokenValues($request);
@@ -3001,7 +3023,7 @@ class YearEndAdjustmentV2Controller extends Controller
 
     public function deleteHoken(Request $request, int $applicationId, int $hokenNo): RedirectResponse
     {
-        [$application, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId);
+        [$application, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId, true);
         $row = $this->hokenRowOrFail($hokenNo, $staffId, $targetYear);
 
         DB::connection('sqlsrv_payroll')
@@ -3024,7 +3046,7 @@ class YearEndAdjustmentV2Controller extends Controller
      */
     public function updateHousingLoanNenTyo(Request $request, int $applicationId): RedirectResponse
     {
-        [$application, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId);
+        [$application, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId, true);
         $nenTyo = $this->findOrCreateNenTyoRow($application, $staffId, $targetYear);
 
         $values = $request->validate([
@@ -3076,7 +3098,7 @@ class YearEndAdjustmentV2Controller extends Controller
      */
     public function updatePreviousJobNenTyo(Request $request, int $applicationId): RedirectResponse
     {
-        [$application, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId);
+        [$application, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId, true);
         $nenTyo = $this->findOrCreateNenTyoRow($application, $staffId, $targetYear);
 
         $values = $request->validate([
@@ -3143,6 +3165,7 @@ class YearEndAdjustmentV2Controller extends Controller
             ->where('nen_tyo_no', $applicationId)
             ->first();
         abort_unless($application, 404);
+        $this->assertContentEditable($application);
 
         $staffId = trim((string) ($application->staff_id ?? ''));
         $targetYear = (int) \Carbon\Carbon::parse($application->year_end)->format('Y');
@@ -3211,7 +3234,7 @@ class YearEndAdjustmentV2Controller extends Controller
      */
     public function updateFuyoRow(Request $request, int $applicationId, int $fuyoNo): RedirectResponse
     {
-        [, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId);
+        [, $staffId, $targetYear] = $this->hokenApplicationContext($applicationId, true);
 
         $row = DB::connection('sqlsrv_payroll')
             ->table('dbo.mx_fuyo')
@@ -3283,9 +3306,16 @@ class YearEndAdjustmentV2Controller extends Controller
     /**
      * @return array{0:object,1:string,2:int}
      */
-    private function hokenApplicationContext(int $applicationId): array
+    private function hokenApplicationContext(int $applicationId, bool $forEdit = false): array
     {
-        return $this->yearEndApplicationContext($applicationId);
+        $context = $this->yearEndApplicationContext($applicationId);
+        if ($forEdit) $this->assertContentEditable($context[0]);
+        return $context;
+    }
+
+    private function assertContentEditable(object $application): void
+    {
+        abort_if((int) ($application->edit_lock ?? 0) === 1 || in_array($this->resolveApplicationStatus($application), ['confirmed', 'finalized'], true), 409, '内容確認済みのため編集できません。必要な場合は計算確定・内容確認を解除してください。');
     }
 
     private function hokenRowOrFail(int $hokenNo, string $staffId, int $targetYear): object
@@ -4020,6 +4050,9 @@ class YearEndAdjustmentV2Controller extends Controller
     private function resolveApplicationStatus(object $nenTyo, array $staffDetail = []): string
     {
         $status = trim((string) ($nenTyo->application_status ?? ''));
+        if ((int) ($nenTyo->edit_lock ?? 0) === 1 && in_array($status, ['', 'draft', 'submitted', 'confirmed'], true)) {
+            return 'finalized';
+        }
         if ($status !== '' && $status !== 'draft') {
             return $status;
         }
@@ -4041,7 +4074,7 @@ class YearEndAdjustmentV2Controller extends Controller
             return 'otsu';
         }
 
-        return (int) ($nenTyo->edit_lock ?? 0) === 1 ? 'confirmed' : 'draft';
+        return 'draft';
     }
 
     /** @return array<string, string> */
@@ -4052,6 +4085,7 @@ class YearEndAdjustmentV2Controller extends Controller
             'submitted' => '提出済',
             'returned' => '差戻し',
             'confirmed' => '確認済',
+            'finalized' => '確定済',
             'excluded' => '対象外',
             'retired' => '退職済',
             'otsu' => '乙欄',

@@ -11,6 +11,13 @@
     --admin-card-inset-bg: #f1f5fa;
 }
 
+/* 年調の内容確認と計算確定は別の状態。共通のバッジ色で一覧・詳細を揃える。 */
+.year-end-status.year-end-status-draft,
+.year-end-status.year-end-status-draft-empty { background: #e4e7ec; color: #344054; border: 1px solid #98a2b3; }
+.year-end-status.year-end-status-submitted { background: #1f5fa7; color: #fff; border: 1px solid #1f5fa7; }
+.year-end-status.year-end-status-confirmed { background: #d1fae5; color: #065f46; border: 1px solid #6bbd96; }
+.year-end-status.year-end-status-finalized { background: #07533e; color: #fff; border: 1px solid #07533e; }
+
 body {
     margin: 0;
     padding: 0;

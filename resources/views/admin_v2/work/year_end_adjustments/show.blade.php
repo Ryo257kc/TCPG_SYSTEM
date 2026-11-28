@@ -9,6 +9,9 @@
     <link rel="stylesheet" href="{{ asset('css/admin_v2/app-ui.css') }}">
     <link rel="stylesheet" href="{{ asset('css/admin_v2/data_table.css') }}">
     <style>
+        .year-end-content-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+        .year-end-content-fields:disabled button,
+        .year-end-content-fields:disabled input[type="file"] { display: none; }
         .wrap>.panel {
             border: var(--admin-card-border);
             background: var(--admin-surface-bg);
@@ -387,6 +390,9 @@
 </head>
 
 <body>
+    @php
+    $contentLocked = in_array($application['status'], ['confirmed', 'finalized'], true) || (int) ($nenTyo['edit_lock'] ?? 0) === 1;
+    @endphp
     @include('admin_v2.shared.global_nav')
 
     <div class="wrap">
@@ -433,7 +439,7 @@
                     <dl class="year-end-fields">
                         <dt>状態</dt>
                         <dd>
-                            <span class="year-end-status">{{ $application['status_label'] }}</span>
+                            <span class="year-end-status year-end-status-{{ $application['status'] }}">{{ $application['status_label'] }}</span>
                             @if ($application['needs_reflect'] ?? false)
                             <span class="year-end-status year-end-status-draft-started">反映待ち</span>
                             @endif
@@ -472,7 +478,7 @@
             </div>
         </section>
 
-        @if ($application['personal_info_changed'] === 'あり' || $application['dependents_changed'] === 'あり' || $application['spouse_changed'] === 'あり' || $application['insurance_deduction_changed'] === 'あり' || $application['previous_job_withholding_changed'] === 'あり' || $application['housing_loan_changed'] === 'あり' || in_array($application['status'], ['submitted', 'confirmed', 'returned'], true))
+        @if ($application['personal_info_changed'] === 'あり' || $application['dependents_changed'] === 'あり' || $application['spouse_changed'] === 'あり' || $application['insurance_deduction_changed'] === 'あり' || $application['previous_job_withholding_changed'] === 'あり' || $application['housing_loan_changed'] === 'あり' || in_array($application['status'], ['submitted', 'confirmed', 'finalized', 'returned'], true))
         <section class="panel" id="personal-info-section">
             <h2 class="section-title">スタッフ申告内容の確認</h2>
             <p class="year-end-note">氏名・住所・生年月日・世帯主情報はスタッフマスタにしか無く上書きされたら戻せないため、下の表で現在の登録内容と申告内容を見比べ、証憑を確認したうえで「実データへ反映」してください。それ以外（扶養・配偶者・保険料控除・住宅ローン・前職・本人状況）はスタッフの保存と同時に実データへ反映済みです。詳細確認・修正は各項目のリンク先で行えます。</p>
@@ -481,6 +487,7 @@
             <h3>本人情報（申告内容・添付の確認）</h3>
             <form method="post" action="{{ route('admin.work.year_end_adjustments.personal_info.update', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data">
                 @csrf
+                <fieldset class="year-end-content-fields" @disabled($contentLocked)>
                 <div class="year-end-table-wrap f_size12">
                     <table class="data-table year-end-table">
                         <thead>
@@ -548,6 +555,7 @@
                 <div class="year-end-hoken-actions">
                     <button type="submit" class="btn btn-primary">申告内容を訂正して保存</button>
                 </div>
+                </fieldset>
             </form>
             @endif
 
@@ -585,11 +593,17 @@
             <p><strong>差戻し理由：</strong>{{ $application['return_note'] }}</p>
             @endif
 
+            @if ($application['status'] === 'confirmed')
+            <form method="post" action="{{ route('admin.work.year_end_adjustments.unconfirm', ['applicationId' => $applicationId]) }}" onsubmit="return confirm('内容確認を解除して、申告内容を編集可能に戻します。よろしいですか？');">
+                @csrf
+                <button class="btn" type="submit">内容確認を解除</button>
+            </form>
+            @endif
             @if ($application['status'] === 'submitted')
             <div class="actions">
                 <form method="post" action="{{ route('admin.work.year_end_adjustments.confirm', ['applicationId' => $applicationId]) }}" style="display:inline-block" onsubmit="return confirm('確認済みにします。よろしいですか？');">
                     @csrf
-                    <button class="btn btn-primary" type="submit">確認済みにする</button>
+                    <button class="btn btn-primary" type="submit">内容を確認済みにする</button>
                 </form>
             </div>
             <form method="post" action="{{ route('admin.work.year_end_adjustments.return', ['applicationId' => $applicationId]) }}" onsubmit="return confirm('差し戻します。よろしいですか？');" style="margin-top:8px;">
@@ -622,10 +636,10 @@
         <section class="panel" id="nen-tyo-summary">
             <div class="actions">
                 <h2 class="section-title">計算結果サマリー</h2>
-                <span class="year-end-status" id="nen-tyo-lock-status">{{ $isNenTyoLocked ? '処理済' : '未処理' }}</span>
+                <span class="year-end-status {{ $isNenTyoLocked ? 'year-end-status-finalized' : 'year-end-status-draft' }}" id="nen-tyo-lock-status">{{ $isNenTyoLocked ? '確定済' : '未確定' }}</span>
                 <button class="btn" type="button" id="nen-tyo-edit-toggle-btn" @disabled($isNenTyoLocked || !$hasNenTyoNo)>編集</button>
                 <button class="btn edit-only" type="button" id="nen-tyo-edit-cancel-btn">取消</button>
-                <button class="btn btn-primary" type="button" id="nen-tyo-lock-toggle-btn" data-locked="{{ $isNenTyoLocked ? '1' : '0' }}" @disabled(!$hasNenTyoNo)>{{ $isNenTyoLocked ? '未確定に戻す' : '確定' }}</button>
+                <button class="btn btn-primary" type="button" id="nen-tyo-lock-toggle-btn" data-locked="{{ $isNenTyoLocked ? '1' : '0' }}" @disabled(!$hasNenTyoNo || (!$isNenTyoLocked && $application['status'] !== 'confirmed'))>{{ $isNenTyoLocked ? '計算の確定を解除' : '計算を確定する' }}</button>
                 <form method="post" action="{{ route('admin.work.year_end_adjustments.calculate', ['applicationId' => $applicationId]) }}" onsubmit="return confirm('この対象者を再計算します。よろしいですか？');">
                     @csrf
                     <button type="submit" class="btn" @disabled($isNenTyoLocked)>再計算</button>
@@ -700,6 +714,7 @@
         </section>
         <section class="panel" id="fuyo-section">
             <h2 class="section-title">扶養情報</h2>
+            <fieldset class="year-end-content-fields" @disabled($contentLocked)>
             <div class="year-end-insurance-list">
                 @forelse ($fuyoRows as $row)
                 @php
@@ -803,10 +818,12 @@
                 <div class="empty">扶養情報がありません。</div>
                 @endforelse
             </div>
+            </fieldset>
         </section>
 
         <section class="panel" id="hoken-section">
             <h2 class="section-title">保険料控除情報</h2>
+            <fieldset class="year-end-content-fields" @disabled($contentLocked)>
             <div class="year-end-insurance-list">
                 @forelse ($hokenRows as $row)
                 @php
@@ -927,7 +944,7 @@
                 @endforelse
             </div>
 
-            <details class="year-end-hoken-add">
+            <details class="year-end-hoken-add" @if($contentLocked) hidden @endif>
                 <summary class="btn btn-outline">保険情報を追加</summary>
                 <label class="year-end-hoken-field year-end-hoken-field-wide">
                     電子的控除証明書（XML）から自動入力
@@ -1002,6 +1019,7 @@
                     </div>
                 </form>
             </details>
+            </fieldset>
         </section>
 
         @php
@@ -1015,6 +1033,7 @@
         @endphp
         <section class="panel" id="housing-loan-section">
             <h2 class="section-title">住宅ローン控除</h2>
+            <fieldset class="year-end-content-fields" @disabled($contentLocked)>
             <details @if($hasHousingLoan) open @endif>
                 <summary class="btn btn-outline">{{ $hasHousingLoan ? '住宅ローン控除の登録内容' : '住宅ローン控除を追加' }}</summary>
                 <form method="post" action="{{ route('admin.work.year_end_adjustments.housing_loan.update', ['applicationId' => $applicationId]) }}" enctype="multipart/form-data" class="year-end-hoken-form">
@@ -1056,10 +1075,12 @@
                     </div>
                 </form>
             </details>
+            </fieldset>
         </section>
 
         <section class="panel" id="previous-job-section">
             <h2 class="section-title">前職情報</h2>
+            <fieldset class="year-end-content-fields" @disabled($contentLocked)>
             <details @if($hasPreviousJob) open @endif>
                 <summary class="btn btn-outline">{{ $hasPreviousJob ? '前職の登録内容' : '前職情報を追加' }}</summary>
                 @if ((int) ($nenTyo['previous_job_already_submitted'] ?? 0) === 1)
@@ -1116,6 +1137,7 @@
                     </div>
                 </form>
             </details>
+            </fieldset>
         </section>
     </div>
 
@@ -1192,7 +1214,7 @@
 
             lockBtn.addEventListener('click', function() {
                 var confirmMessage = lockBtn.getAttribute('data-locked') === '1' ?
-                    '未確定に戻します。よろしいですか？' :
+                    '計算の確定を解除します。内容確認済みの状態は残ります。よろしいですか？' :
                     '確定します。確定後はこのレコードを編集できなくなります。よろしいですか？';
                 if (!confirm(confirmMessage)) return;
 

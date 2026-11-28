@@ -7,12 +7,12 @@ use Tests\TestCase;
 
 class YearEndInsuranceAttachmentDisplayTest extends TestCase
 {
-    private function renderAdmin(array $nenTyo = [], array $hokenRows = [], array $fuyoRows = []): string
+    private function renderAdmin(array $nenTyo = [], array $hokenRows = [], array $fuyoRows = [], array $state = []): string
     {
         DB::shouldReceive('connection')->never();
         $reflection = new \ReflectionClass(\App\Http\Controllers\Admin\V2\YearEndAdjustmentV2Controller::class);
         $controller = $reflection->newInstanceWithoutConstructor();
-        $application = $reflection->getMethod('formatApplication')->invoke($controller, (object) ['application_status' => 'submitted']);
+        $application = $reflection->getMethod('formatApplication')->invoke($controller, (object) ($state + ['application_status' => 'submitted']));
         return view('admin_v2.work.year_end_adjustments.show', [
             'applicationId' => 1, 'targetYear' => 2026, 'application' => $application,
             'staff' => [], 'nenTyo' => $nenTyo, 'nenTyoSummaryGroups' => [],
@@ -20,6 +20,28 @@ class YearEndInsuranceAttachmentDisplayTest extends TestCase
             'spouseFuyoRow' => null, 'spouseComputedIncomePreview' => null,
             'errors' => new \Illuminate\Support\ViewErrorBag(),
         ])->render();
+    }
+
+    public function test_content_confirmation_locks_content_but_keeps_calculation_and_previews_available(): void
+    {
+        $html = $this->renderAdmin(['nen_tyo_no' => '1', 'edit_lock' => 0], [
+            ['hoken_no' => 20, 'certificate_file_path' => 'a.pdf'],
+        ], [], ['application_status' => 'confirmed', 'edit_lock' => 0]);
+        $dom = new \DOMDocument();
+        @$dom->loadHTML('<?xml encoding="UTF-8">'.$html);
+        $xpath = new \DOMXPath($dom);
+        self::assertCount(4, $xpath->query('//fieldset[@disabled]'));
+        self::assertCount(1, $xpath->query('//button[@id="nen-tyo-edit-toggle-btn" and not(@disabled)]'));
+        self::assertCount(1, $xpath->query('//button[@id="nen-tyo-lock-toggle-btn" and not(@disabled)]'));
+        self::assertStringContainsString('内容確認を解除', $html);
+        self::assertStringContainsString('/hoken/20/certificate-preview?insurance_number=1', $html);
+        $html = $this->renderAdmin(['nen_tyo_no' => '1', 'edit_lock' => 1], [], [], ['application_status' => 'confirmed', 'edit_lock' => 1]);
+        @$dom->loadHTML('<?xml encoding="UTF-8">'.$html);
+        $xpath = new \DOMXPath($dom);
+        self::assertCount(1, $xpath->query('//button[@id="nen-tyo-edit-toggle-btn" and @disabled]'));
+        self::assertStringContainsString('計算の確定を解除', $html);
+        self::assertStringNotContainsString('>内容確認を解除</button>', $html);
+        self::assertStringContainsString('year-end-status-finalized', $html);
     }
 
     public function test_admin_insurance_amounts_show_commas_and_strip_them_on_submit(): void

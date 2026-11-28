@@ -141,6 +141,7 @@ Route::prefix('admin')->group(function (): void {
         Route::get('/year-end-adjustments/{applicationId}/housing-loan/certificate-file', [YearEndAdjustmentV2Controller::class, 'housingLoanCertificateFile'])->whereNumber('applicationId')->name('admin.work.year_end_adjustments.housing_loan.certificate_file');
         Route::post('/year-end-adjustments/update-status', [YearEndAdjustmentV2Controller::class, 'updateStatus'])->name('admin.work.year_end_adjustments.update_status');
         Route::post('/year-end-adjustments/{applicationId}/confirm', [YearEndAdjustmentV2Controller::class, 'confirmApplication'])->whereNumber('applicationId')->name('admin.work.year_end_adjustments.confirm');
+        Route::post('/year-end-adjustments/{applicationId}/unconfirm', [YearEndAdjustmentV2Controller::class, 'unconfirmApplication'])->whereNumber('applicationId')->name('admin.work.year_end_adjustments.unconfirm');
         Route::post('/year-end-adjustments/{applicationId}/return', [YearEndAdjustmentV2Controller::class, 'returnApplication'])->whereNumber('applicationId')->name('admin.work.year_end_adjustments.return');
         Route::post('/year-end-adjustments/{applicationId}/reflect', [YearEndAdjustmentV2Controller::class, 'reflectApplication'])->whereNumber('applicationId')->name('admin.work.year_end_adjustments.reflect');
         Route::post('/year-end-adjustments/delete-target', [YearEndAdjustmentV2Controller::class, 'deleteTarget'])->name('admin.work.year_end_adjustments.delete_target');
