@@ -315,6 +315,26 @@ class StaffV2Controller extends Controller
         return $this->redirectToResident($v, '住民税を削除しました。');
     }
 
+    public function copyFuyoYear(Request $request, \App\Services\YearEnd\DependentYearService $years): RedirectResponse
+    {
+        $values = $request->validate([
+            'staff_id' => ['required', 'string', 'max:50'],
+            'source_year' => ['required', 'integer', 'min:'.now()->year, 'max:2098'],
+            'q' => ['nullable', 'string', 'max:255'],
+            'employment_filter' => ['nullable', 'in:active,all,retired'],
+            'company_filter' => ['nullable', 'string', 'max:50'],
+        ], [
+            'staff_id.required' => 'スタッフを選択してください。',
+            'source_year.required' => 'コピー元の年度を指定してください。',
+            'source_year.integer' => 'コピー元の年度を正しく指定してください。',
+            'source_year.min' => 'コピー元は今年以降の年度を指定してください。',
+            'source_year.max' => 'コピー元の年度は2098年以前を指定してください。',
+        ]);
+        $result = $years->copyYear(trim($values['staff_id']), (int) $values['source_year']);
+        $nextYear = (int) $values['source_year'] + 1;
+        return $this->redirectToFuyo($values, "{$nextYear}年分を{$result['created']}件作成しました（既存分等{$result['skipped']}件は変更していません）。翌年の控除対象・年収見込みを確認してください。");
+    }
+
     public function storeFuyo(Request $request): RedirectResponse
     {
         $v = $request->validate($this->fuyoRules(), $this->fuyoMessages());

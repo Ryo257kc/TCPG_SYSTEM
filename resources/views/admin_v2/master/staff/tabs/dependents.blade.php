@@ -237,15 +237,28 @@ return is_numeric($value) ? number_format((float)$value) : trim((string)($row[$k
 
     @if($fuyoRowsByYear !== [])
     @foreach($fuyoRowsByYear as $year => $yearRows)
-    @php $yearFormId = 'fuyo-latest-' . $loop->index; @endphp
     <div class="fuyo-year-block">
       <div class="fuyo-year-heading">
         <span>{{ $year }}年</span>
         <span class="fuyo-year-count">{{ number_format(count($yearRows)) }} 件</span>
+        @if(ctype_digit((string) $year) && (int) $year >= (int) now()->format('Y'))
+        <form method="post" action="{{ route('admin.master.staff.fuyo.copy_year') }}" onsubmit="return confirm('{{ $year }}年の扶養情報を{{ (int) $year + 1 }}年へコピーします。既存の翌年分は上書きしません。控除対象・年収見込みはコピー後に確認してください。');">
+          @csrf
+          <input type="hidden" name="staff_id" value="{{ $selectedStaffId }}">
+          <input type="hidden" name="source_year" value="{{ $year }}">
+          <input type="hidden" name="q" value="{{ $keyword }}">
+          <input type="hidden" name="employment_filter" value="{{ $employmentFilter }}">
+          <input type="hidden" name="company_filter" value="{{ $companyFilter }}">
+          <button type="submit" class="btn-secondary btn-small">{{ (int) $year + 1 }}年分へコピー</button>
+        </form>
+        @endif
       </div>
       @foreach($yearRows as $row)
-      @php $isLatestFuyo = $loop->parent->first; @endphp
-      @if($isLatestFuyo)
+      @php
+      $isEditableFuyo = $loop->parent->first || (ctype_digit((string) $year) && (int) $year >= (int) now()->format('Y'));
+      $yearFormId = 'fuyo-' . $loop->parent->index . '-' . $loop->index;
+      @endphp
+      @if($isEditableFuyo)
       <form method="post" action="{{ route('admin.master.staff.fuyo.update') }}" class="info-block fuyo-person-card master-editable" id="{{ $yearFormId }}">
         @csrf
         <input type="hidden" name="fuyo_no" value="{{ $row['fuyo_no'] ?? '' }}">

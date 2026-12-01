@@ -232,6 +232,7 @@ Route::prefix('admin')->group(function (): void {
         Route::post('/master/staff/fuyo', [StaffV2Controller::class, 'storeFuyo'])->name('admin.master.staff.fuyo.store');
         Route::post('/master/staff/fuyo/update', [StaffV2Controller::class, 'updateFuyo'])->name('admin.master.staff.fuyo.update');
         Route::post('/master/staff/fuyo/delete', [StaffV2Controller::class, 'deleteFuyo'])->name('admin.master.staff.fuyo.delete');
+        Route::post('/master/staff/fuyo/copy-year', [StaffV2Controller::class, 'copyFuyoYear'])->name('admin.master.staff.fuyo.copy_year');
         Route::get('/master/store', [StoreV2Controller::class, 'index'])->name('admin.master.store');
         Route::post('/master/store/update', [StoreV2Controller::class, 'update'])->name('admin.master.store.update');
         Route::get('/master/department', [DepartmentV2Controller::class, 'index'])->name('admin.master.department');

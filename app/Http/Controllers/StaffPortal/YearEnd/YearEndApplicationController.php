@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\StaffPortal\Concerns\HandlesStaffPortalContext;
 use App\Services\Admin\V2\YearEndAdjustment\YearEndCalculationService;
 use App\Services\YearEnd\CertificateFileService;
+use App\Services\YearEnd\DependentYearService;
 use App\Services\YearEnd\LifeInsuranceCertificateSignatureVerifier;
 use App\Services\YearEnd\LifeInsuranceCertificateXmlParser;
 use Illuminate\Http\JsonResponse;
@@ -67,6 +68,13 @@ class YearEndApplicationController extends Controller
 
         $spouseFuyoRow = $allFuyoRows->first($isSpouseRow);
         $dependentRows = $allFuyoRows->reject($isSpouseRow)->values()->all();
+        $dependentYears = app(DependentYearService::class);
+        $nextYearRows = $dependentYears->rows($staffId, $targetYear + 1);
+        foreach ($dependentRows as &$dependent) {
+            $matches = $dependentYears->matching($nextYearRows, $dependent);
+            $dependent['next_year'] = count($matches) === 1 ? $matches[0] : [];
+        }
+        unset($dependent);
 
         $hokenRows = DB::connection('sqlsrv_payroll')
             ->table('dbo.mx_hoken')
@@ -1070,7 +1078,7 @@ class YearEndApplicationController extends Controller
      * スタッフは削除できない（既存行のdeduction_targetを外すのみ）。削除は
      * システムマスタが管理側画面から行う。
      */
-    public function updateDependents(Request $request): RedirectResponse|JsonResponse
+    public function updateDependents(Request $request, DependentYearService $years): RedirectResponse|JsonResponse
     {
         $context = $this->requireContext($request);
         if ($context instanceof RedirectResponse || $context instanceof JsonResponse) {
@@ -1090,97 +1098,117 @@ class YearEndApplicationController extends Controller
             'dependents_engaged.required' => '扶養親族について、変更の有無を選択してください。',
         ]);
 
-        if (!$request->boolean('dependents_engaged')) {
+        return DB::connection('sqlsrv_payroll')->transaction(function () use ($request, $years, $staffId, $targetYear, $nenTyo) {
+            $existingRows = DB::connection('sqlsrv_payroll')
+                ->table('dbo.mx_fuyo')
+                ->whereRaw('LTRIM(RTRIM(staff_id)) = ?', [$staffId])
+                ->whereYear('registration_date', $targetYear)
+                ->whereNotIn('fuyo_relationship', self::SPOUSE_RELATIONSHIPS)
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('fuyo_no');
+
+            $fieldRules = [
+                'fuyo_name' => ['required', 'string', 'max:50'],
+                'fuyo_name_furi' => ['nullable', 'string', 'max:50'],
+                'fuyo_relationship' => ['required', 'string', 'max:50'],
+                'fuyo_address' => ['nullable', 'string', 'max:255'],
+                'fuyo_birthday' => ['required', 'date'],
+                'fuyo_sex' => ['nullable', 'string', 'max:5'],
+                'kyojyu' => ['nullable', 'string', 'max:5'],
+                'fuyo_shunyu' => ['nullable', 'numeric', 'min:0'],
+                'failure_notebook' => ['nullable', 'string', 'max:50'],
+                'failure_judgment' => ['nullable', 'string', 'max:50'],
+            ];
+
+            $fieldMessages = [
+                'fuyo_name.required' => '氏名を入力してください。',
+                'fuyo_relationship.required' => '続柄を入力してください。',
+                'fuyo_birthday.required' => '生年月日を入力してください。',
+            ];
+
+            $anyChange = false;
+
+            $nextRules = ['deduction_target' => ['required', 'in:0,1'], 'fuyo_shunyu' => ['required', 'numeric', 'min:0']];
+            $nextMessages = [
+                'deduction_target.required' => '来年の控除対象を選択してください。',
+                'deduction_target.in' => '来年の控除対象を選択してください。',
+                'fuyo_shunyu.required' => '来年の年間収入見込みを入力してください（収入がない場合は0）。',
+                'fuyo_shunyu.numeric' => '来年の年間収入見込みは数値で入力してください。',
+                'fuyo_shunyu.min' => '来年の年間収入見込みは0以上で入力してください。',
+            ];
+            foreach ($existingRows as $fuyoNo => $existingRow) {
+                $row = (array) $request->input("fuyo.{$fuyoNo}", []);
+                $nextInput = (array) $request->input("next.{$fuyoNo}", []);
+                // 新規追加の成功応答を受信できず同じフォームを再送した場合も、追加欄の回答を使える。
+                if ($nextInput === []) {
+                    $retryRows = array_values(array_filter((array) $request->input('add', []), fn($addition): bool =>
+                        is_array($addition) && ($addition['enabled'] ?? '') === '1' && $years->identity($addition) === $years->identity((array) $existingRow)));
+                    if (count($retryRows) === 1) {
+                        $nextInput = ['deduction_target' => $retryRows[0]['next_year_deduction_target'] ?? null, 'fuyo_shunyu' => $retryRows[0]['next_year_fuyo_shunyu'] ?? null];
+                    }
+                }
+                $next = Validator::make($nextInput, $nextRules, $nextMessages)->validate();
+                if (!$request->boolean('dependents_engaged') || ($row['changed'] ?? '') !== '1') {
+                    $years->saveNextYear($staffId, $targetYear, (array) $existingRow, $next);
+                    continue;
+                }
+
+                $validated = Validator::make($row, $fieldRules, $fieldMessages)->validate();
+                $hasDisability = !empty($row['has_disability']);
+                $certificate = $this->resolveDependentCertificateFields($request, "fuyo.{$fuyoNo}.failure_certificate_file", $hasDisability, $existingRow, $staffId, $targetYear, 'fuyo_' . $fuyoNo);
+
+                DB::connection('sqlsrv_payroll')
+                    ->table('dbo.mx_fuyo')
+                    ->where('fuyo_no', $fuyoNo)
+                    ->whereRaw('LTRIM(RTRIM(staff_id)) = ?', [$staffId])
+                    ->update(array_merge($validated, $certificate, [
+                        'deduction_target' => !empty($row['deduction_target']) ? 1 : 0,
+                        'widow' => !empty($row['widow']) ? 1 : 0,
+                    ]));
+                $anyChange = true;
+                $years->saveNextYear($staffId, $targetYear, array_merge((array) $existingRow, $validated), $next, (array) $existingRow);
+            }
+
+            $addInput = (array) $request->input('add', []);
+            foreach ($addInput as $slotNo => $row) {
+                if (!isset($row['enabled']) || $row['enabled'] !== '1') {
+                    continue;
+                }
+                if (!$request->boolean('dependents_engaged')) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['dependents_engaged' => '追加した扶養親族があります。今年の変更を「はい」にして保存してください。']);
+                }
+
+                $validated = Validator::make($row, $fieldRules, $fieldMessages)->validate();
+                $next = Validator::make([
+                    'deduction_target' => $row['next_year_deduction_target'] ?? null,
+                    'fuyo_shunyu' => $row['next_year_fuyo_shunyu'] ?? null,
+                ], $nextRules, $nextMessages)->validate();
+                $hasDisability = !empty($row['has_disability']);
+                $certificate = $this->resolveDependentCertificateFields($request, "add.{$slotNo}.failure_certificate_file", $hasDisability, null, $staffId, $targetYear, 'fuyo_add_' . $slotNo);
+                $source = array_merge($validated, [
+                        'staff_id' => $staffId,
+                        'deduction_target' => !empty($row['deduction_target']) ? 1 : 0,
+                        'widow' => !empty($row['widow']) ? 1 : 0,
+                    ]);
+                $years->saveCurrent($staffId, $targetYear, $source);
+                // 証憑は今年分だけに紐付け、翌年とは共有しない。
+                if (!empty($certificate['failure_certificate_file_path'])) {
+                    $matches = $years->matching($years->rows($staffId, $targetYear), $source);
+                    DB::connection('sqlsrv_payroll')->table('dbo.mx_fuyo')->where('fuyo_no', $matches[0]['fuyo_no'])
+                        ->whereRaw('LTRIM(RTRIM(staff_id)) = ?', [$staffId])->update($certificate);
+                }
+                $years->saveNextYear($staffId, $targetYear, $source, $next);
+                $anyChange = true;
+            }
+
             DB::connection('sqlsrv_payroll')
                 ->table('dbo.mx_nen_tyo')
                 ->where('nen_tyo_no', $nenTyo['nen_tyo_no'])
-                ->update(['dependents_changed' => 0]);
+                ->update(['dependents_changed' => $anyChange ? 1 : 0]);
 
-            return $this->sectionSaved($request, '扶養の申告内容を保存しました。');
-        }
-
-        $existingRows = DB::connection('sqlsrv_payroll')
-            ->table('dbo.mx_fuyo')
-            ->whereRaw('LTRIM(RTRIM(staff_id)) = ?', [$staffId])
-            ->whereYear('registration_date', $targetYear)
-            ->whereNotIn('fuyo_relationship', self::SPOUSE_RELATIONSHIPS)
-            ->get()
-            ->keyBy('fuyo_no');
-
-        $fieldRules = [
-            'fuyo_name' => ['required', 'string', 'max:50'],
-            'fuyo_name_furi' => ['nullable', 'string', 'max:50'],
-            'fuyo_relationship' => ['required', 'string', 'max:50'],
-            'fuyo_address' => ['nullable', 'string', 'max:255'],
-            'fuyo_birthday' => ['required', 'date'],
-            'fuyo_sex' => ['nullable', 'string', 'max:5'],
-            'kyojyu' => ['nullable', 'string', 'max:5'],
-            'fuyo_shunyu' => ['nullable', 'numeric', 'min:0'],
-            'failure_notebook' => ['nullable', 'string', 'max:50'],
-            'failure_judgment' => ['nullable', 'string', 'max:50'],
-        ];
-
-        $fieldMessages = [
-            'fuyo_name.required' => '氏名を入力してください。',
-            'fuyo_relationship.required' => '続柄を入力してください。',
-            'fuyo_birthday.required' => '生年月日を入力してください。',
-        ];
-
-        $anyChange = false;
-
-        $fuyoInput = (array) $request->input('fuyo', []);
-        foreach ($fuyoInput as $fuyoNo => $row) {
-            $fuyoNo = (int) $fuyoNo;
-            $existingRow = $existingRows->get($fuyoNo);
-            if ($existingRow === null) {
-                continue;
-            }
-            if (!isset($row['changed']) || $row['changed'] !== '1') {
-                continue;
-            }
-
-            $validated = Validator::make($row, $fieldRules, $fieldMessages)->validate();
-            $hasDisability = !empty($row['has_disability']);
-            $certificate = $this->resolveDependentCertificateFields($request, "fuyo.{$fuyoNo}.failure_certificate_file", $hasDisability, $existingRow, $staffId, $targetYear, 'fuyo_' . $fuyoNo);
-
-            DB::connection('sqlsrv_payroll')
-                ->table('dbo.mx_fuyo')
-                ->where('fuyo_no', $fuyoNo)
-                ->whereRaw('LTRIM(RTRIM(staff_id)) = ?', [$staffId])
-                ->update(array_merge($validated, $certificate, [
-                    'deduction_target' => !empty($row['deduction_target']) ? 1 : 0,
-                    'widow' => !empty($row['widow']) ? 1 : 0,
-                ]));
-            $anyChange = true;
-        }
-
-        $addInput = (array) $request->input('add', []);
-        foreach ($addInput as $slotNo => $row) {
-            if (!isset($row['enabled']) || $row['enabled'] !== '1') {
-                continue;
-            }
-
-            $validated = Validator::make($row, $fieldRules, $fieldMessages)->validate();
-            $hasDisability = !empty($row['has_disability']);
-            $certificate = $this->resolveDependentCertificateFields($request, "add.{$slotNo}.failure_certificate_file", $hasDisability, null, $staffId, $targetYear, 'fuyo_add_' . $slotNo);
-
-            DB::connection('sqlsrv_payroll')
-                ->table('dbo.mx_fuyo')
-                ->insert(array_merge($validated, $certificate, [
-                    'staff_id' => $staffId,
-                    'registration_date' => now(),
-                    'deduction_target' => !empty($row['deduction_target']) ? 1 : 0,
-                    'widow' => !empty($row['widow']) ? 1 : 0,
-                ]));
-            $anyChange = true;
-        }
-
-        DB::connection('sqlsrv_payroll')
-            ->table('dbo.mx_nen_tyo')
-            ->where('nen_tyo_no', $nenTyo['nen_tyo_no'])
-            ->update(['dependents_changed' => $anyChange ? 1 : 0]);
-
-        return $this->sectionSaved($request, '扶養の申告内容を保存しました。');
+            return $this->sectionSaved($request, '扶養の申告内容と翌年分の控除対象・年収見込みを保存しました。');
+        }, 3);
     }
 
     /**

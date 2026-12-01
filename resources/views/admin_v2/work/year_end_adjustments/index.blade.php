@@ -11,7 +11,7 @@
     <style>
         .year-end-summary {
             display: grid;
-            grid-template-columns: repeat(8, minmax(0, 1fr));
+            grid-template-columns: repeat(9, minmax(0, 1fr));
             gap: 10px;
             margin-bottom: 14px;
         }
@@ -213,7 +213,7 @@
                         <span>対象年</span>
                         <select name="target_year">
                             @foreach ($yearOptions as $year)
-                            <option value="{{ $year }}" @selected((int) $targetYear === (int) $year)>{{ $year }}年</option>
+                            <option value="{{ $year }}" @selected((int) $targetYear===(int) $year)>{{ $year }}年</option>
                             @endforeach
                         </select>
                     </label>
@@ -341,7 +341,7 @@
                                         <select name="status">
                                             @foreach ($statusOptions as $value => $label)
                                             @continue($value === 'finalized')
-                                            <option value="{{ $value }}" @selected($row['status'] === $value)>{{ $label }}</option>
+                                            <option value="{{ $value }}" @selected($row['status']===$value)>{{ $label }}</option>
                                             @endforeach
                                         </select>
                                         <button type="submit" class="btn btn-outline">保存</button>

@@ -758,6 +758,22 @@
                 ],
                 'editable' => $editable,
                 ])
+                <div class="year-end-section">
+                    <h3 class="year-end-section-title">{{ $dep['fuyo_name'] ?? '' }}：{{ $targetYear + 1 }}年分</h3>
+                    <p class="year-end-note">今年の変更がない場合も、来年の予定を回答してください。</p>
+                    <div class="year-end-field">
+                        <label class="year-end-field-label" for="next-target-{{ $fuyoNo }}">来年も控除対象にしますか？</label>
+                        <select id="next-target-{{ $fuyoNo }}" name="next[{{ $fuyoNo }}][deduction_target]" {{ $editable ? 'required' : 'disabled' }}>
+                            <option value="">選択してください</option>
+                            <option value="1" @selected((string) ($dep['next_year']['deduction_target'] ?? '') === '1')>対象にする</option>
+                            <option value="0" @selected((string) ($dep['next_year']['deduction_target'] ?? '') === '0')>対象外</option>
+                        </select>
+                    </div>
+                    <div class="year-end-field">
+                        <label class="year-end-field-label" for="next-income-{{ $fuyoNo }}">来年の年間収入見込み（円・収入がない場合は0）</label>
+                        <input id="next-income-{{ $fuyoNo }}" type="number" min="0" name="next[{{ $fuyoNo }}][fuyo_shunyu]" value="{{ $dep['next_year']['fuyo_shunyu'] ?? '' }}" {{ $editable ? 'required' : 'disabled' }}>
+                    </div>
+                </div>
                 @empty
                 <p class="year-end-current-value">登録されている扶養親族はありません。</p>
                 @endforelse
@@ -795,6 +811,8 @@
                             ['name' => 'add[__SLOT__][failure_judgment]', 'label' => '障害の程度', 'value' => '', 'maxlength' => 50],
                             ['name' => 'add[__SLOT__][failure_certificate_file]', 'label' => '障害者手帳の写し（お持ちの場合のみ添付）', 'type' => 'file', 'accept' => 'image/*,.pdf', 'value' => ''],
                             ['name' => 'add[__SLOT__][deduction_target]', 'label' => '控除の対象にする', 'type' => 'checkbox', 'checked' => true],
+                            ['name' => 'add[__SLOT__][next_year_deduction_target]', 'label' => ($targetYear + 1) . '年も控除対象にしますか？', 'type' => 'select', 'options' => ['' => '選択してください', '1' => '対象にする', '0' => '対象外'], 'value' => ''],
+                            ['name' => 'add[__SLOT__][next_year_fuyo_shunyu]', 'label' => ($targetYear + 1) . '年の年間収入見込み（円・収入がない場合は0）', 'type' => 'number', 'value' => ''],
                             ['name' => 'add[__SLOT__][widow]', 'label' => '寡婦・ひとり親に該当', 'type' => 'checkbox', 'checked' => false],
                             ],
                             'editable' => $editable,

@@ -7,6 +7,35 @@ use Tests\TestCase;
 
 class YearEndInsuranceAttachmentDisplayTest extends TestCase
 {
+    public function test_staff_master_current_year_dependents_remain_editable_with_next_year_rows(): void
+    {
+        DB::shouldReceive('connection')->never();
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-01'));
+        $html = view('admin_v2.master.staff.tabs.dependents', [
+            'selectedStaffId' => 'TEST', 'keyword' => '', 'employmentFilter' => 'active', 'companyFilter' => '',
+            'fuyoRows' => [
+                ['fuyo_no' => 1, '_registration_year' => '2027', 'fuyo_name' => '翌年'],
+                ['fuyo_no' => 2, '_registration_year' => '2026', 'fuyo_name' => '今年A'],
+                ['fuyo_no' => 3, '_registration_year' => '2026', 'fuyo_name' => '今年B'],
+                ['fuyo_no' => 4, '_registration_year' => '2025', 'fuyo_name' => '前年'],
+            ],
+        ])->render();
+        $dom = new \DOMDocument();
+        @$dom->loadHTML('<?xml encoding="UTF-8">'.$html);
+        $xpath = new \DOMXPath($dom);
+        foreach ([1, 2, 3] as $id) {
+            self::assertCount(1, $xpath->query('//form[contains(@class,"master-editable")][input[@name="fuyo_no" and @value="'.$id.'"]]'));
+        }
+        self::assertCount(0, $xpath->query('//form[input[@name="fuyo_no" and @value="4"]]'));
+        $ids = [];
+        foreach ($xpath->query('//form[contains(@class,"master-editable")]') as $form) {
+            $ids[] = $form->getAttribute('id');
+            self::assertCount(1, $xpath->query('.//button[@data-edit-target="'.$form->getAttribute('id').'"]', $form));
+        }
+        self::assertSame($ids, array_values(array_unique($ids)));
+        $this->travelBack();
+    }
+
     private function renderAdmin(array $nenTyo = [], array $hokenRows = [], array $fuyoRows = [], array $state = []): string
     {
         DB::shouldReceive('connection')->never();
@@ -75,6 +104,52 @@ class YearEndInsuranceAttachmentDisplayTest extends TestCase
             'hokenNo' => 80, 'applicationId' => 1, 'targetYear' => 2026,
         ])->render();
         self::assertStringContainsString('保険2　証明書プレビュー：b.pdf', $preview);
+    }
+
+    public function test_reviewed_empty_housing_and_previous_job_add_controls_are_hidden(): void
+    {
+        foreach (['submitted', 'confirmed', 'finalized'] as $status) {
+            foreach ([false, true] as $hasContent) {
+                $html = $this->renderAdmin($hasContent ? [
+                    'jyu_kari_kou' => 100000, 'zen_syamei' => '前職会社',
+                    'housing_loan_certificate_file_path' => 'housing.pdf',
+                    'previous_job_certificate_file_path' => 'previous.pdf',
+                ] : [], [], [], ['application_status' => $status]);
+                $dom = new \DOMDocument();
+                @$dom->loadHTML('<?xml encoding="UTF-8">'.$html);
+                $xpath = new \DOMXPath($dom);
+                foreach (['housing-loan-section', 'previous-job-section'] as $section) {
+                    $hidden = $status !== 'submitted' && !$hasContent;
+                    self::assertCount($hidden ? 1 : 0, $xpath->query('//section[@id="'.$section.'"]//details[@hidden]'));
+                    self::assertCount($hasContent ? 1 : 0, $xpath->query('//section[@id="'.$section.'"]//details[@open]'));
+                    self::assertCount($hasContent ? 1 : 0, $xpath->query('//section[@id="'.$section.'"]//a[@target="_blank"]'));
+                }
+            }
+        }
+    }
+
+    public function test_admin_previous_job_retirement_date_uses_valid_date_input_format(): void
+    {
+        foreach (['2026/10/31', '2026-10-31', '2026-10-31 00:00:00', null] as $date) {
+            $html = $this->renderAdmin(['zen_tai_date' => $date]);
+            $expected = $date === null ? '' : '2026-10-31';
+            self::assertStringContainsString('name="zen_tai_date" value="'.$expected.'"', $html);
+        }
+    }
+
+    public function test_admin_previous_job_amounts_show_commas_and_strip_them_on_submit(): void
+    {
+        $html = $this->renderAdmin([
+            'zen_shotoku' => '1234567', 'zen_syaho_kou' => '123,456',
+            'zen_kyuyo_tax' => '12000', 'zen_bonus_tax' => 0,
+        ]);
+        foreach (['zen_shotoku' => '1,234,567', 'zen_syaho_kou' => '123,456', 'zen_kyuyo_tax' => '12,000', 'zen_bonus_tax' => '0'] as $field => $value) {
+            self::assertStringContainsString('type="text" inputmode="decimal" name="'.$field.'" value="'.$value.'"', $html);
+        }
+        self::assertStringContainsString("['zen_shotoku', 'zen_syaho_kou', 'zen_kyuyo_tax', 'zen_bonus_tax'].forEach", $html);
+        self::assertStringContainsString("this.elements[name].value.replace(/,/g, '')", $html);
+        $empty = $this->renderAdmin();
+        self::assertStringContainsString('name="zen_shotoku" value=""', $empty);
     }
 
     public function test_admin_dependent_birthdays_use_valid_date_input_format(): void
