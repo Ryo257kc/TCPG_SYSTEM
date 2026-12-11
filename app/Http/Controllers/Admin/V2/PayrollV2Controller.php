@@ -747,7 +747,7 @@ class PayrollV2Controller extends Controller
         ];
     }
 
-    public function homeVisitSalesPrint(Request $request): View
+    public function homeVisitSalesPrint(Request $request, \App\Services\Admin\V2\Payroll\PayrollV2PersonalSalesService $sales): View
     {
         $pageData = $this->buildPageData($request, false);
         $selectedPaymentDate = (string) $pageData['selectedPaymentDate'];
@@ -757,121 +757,7 @@ class PayrollV2Controller extends Controller
         [$payrollYear, $payrollMonth] = array_map('intval', explode('-', $selectedMonth));
         [$salesYear, $salesMonth] = $this->previousYearMonth($payrollYear, $payrollMonth);
 
-        $staffMap = [];
-        foreach ($this->allStaffOptions() as $staff) {
-            $staffId = str_pad(trim((string) ($staff['staff_id'] ?? '')), 3, '0', STR_PAD_LEFT);
-            if ($staffId === '') {
-                continue;
-            }
-
-            $staffMap[$staffId] = [
-                'staff_id' => $staffId,
-                'staff_name' => trim((string) (($staff['staff_name'] ?? '') ?: ($staff['display_name_ja'] ?? ''))),
-                'sakura_private' => 0.0,
-                'sakura_insurance' => 0.0,
-                'sakura_insurance_count' => 0,
-                'sakura_private_count' => 0,
-                'hinata_private' => 0.0,
-                'hinata_insurance' => 0.0,
-                'hinata_insurance_count' => 0,
-                'hinata_private_count' => 0,
-                'home_visit_count' => 0,
-                'home_visit_sales' => 0.0,
-            ];
-        }
-
-        $clinicRows = DB::connection('sqlsrv_dailyreport')
-            ->table('dbo.T_患者名日報 as p')
-            ->join('dbo.T_先生別日報 as d', 'p.患者No', '=', 'd.患者No_t')
-            ->selectRaw("
-            RIGHT('000' + LTRIM(RTRIM(CAST(d.[担当者ID] as nvarchar(20)))), 3) as staff_id,
-            SUM(CASE WHEN d.[先生別外] = 0 AND p.[店舗] = N'さくら鍼灸整骨院' THEN ISNULL(d.[自費], 0) ELSE 0 END) as sakura_private,
-            SUM(CASE WHEN d.[先生別外] = 0 AND p.[店舗] = N'さくら鍼灸整骨院' THEN ISNULL(d.[請求金額], 0) ELSE 0 END) as sakura_insurance,
-            SUM(CASE WHEN (ISNULL(d.[請求金額], 0) + ISNULL(d.[保険負担], 0)) <> 0 AND p.[店舗] = N'さくら鍼灸整骨院' THEN 1 ELSE 0 END) as sakura_insurance_count,
-            SUM(CASE WHEN p.[割合] = N'自' AND p.[店舗] = N'さくら鍼灸整骨院' THEN 1 ELSE 0 END) as sakura_private_count,
-            SUM(CASE WHEN d.[先生別外] = 0 AND p.[店舗] = N'ひなた鍼灸整骨院' THEN ISNULL(d.[自費], 0) ELSE 0 END) as hinata_private,
-            SUM(CASE WHEN d.[先生別外] = 0 AND p.[店舗] = N'ひなた鍼灸整骨院' THEN ISNULL(d.[請求金額], 0) ELSE 0 END) as hinata_insurance,
-            SUM(CASE WHEN (ISNULL(d.[請求金額], 0) + ISNULL(d.[保険負担], 0)) <> 0 AND p.[店舗] = N'ひなた鍼灸整骨院' THEN 1 ELSE 0 END) as hinata_insurance_count,
-            SUM(CASE WHEN p.[割合] = N'自' AND p.[店舗] = N'ひなた鍼灸整骨院' THEN 1 ELSE 0 END) as hinata_private_count
-        ")
-            ->whereRaw('YEAR(p.[日付]) = ?', [$salesYear])
-            ->whereRaw('MONTH(p.[日付]) = ?', [$salesMonth])
-            ->groupByRaw("RIGHT('000' + LTRIM(RTRIM(CAST(d.[担当者ID] as nvarchar(20)))), 3)")
-            ->get();
-
-        foreach ($clinicRows as $clinicRow) {
-            $staffId = trim((string) ($clinicRow->staff_id ?? ''));
-            if ($staffId === '') {
-                continue;
-            }
-
-            if (!isset($staffMap[$staffId])) {
-                $staffMap[$staffId] = [
-                    'staff_id' => $staffId,
-                    'staff_name' => '',
-                    'sakura_private' => 0.0,
-                    'sakura_insurance' => 0.0,
-                    'sakura_insurance_count' => 0,
-                    'sakura_private_count' => 0,
-                    'hinata_private' => 0.0,
-                    'hinata_insurance' => 0.0,
-                    'hinata_insurance_count' => 0,
-                    'hinata_private_count' => 0,
-                    'home_visit_count' => 0,
-                    'home_visit_sales' => 0.0,
-                ];
-            }
-
-            $staffMap[$staffId]['sakura_private'] = $this->num($clinicRow->sakura_private ?? 0);
-            $staffMap[$staffId]['sakura_insurance'] = $this->num($clinicRow->sakura_insurance ?? 0);
-            $staffMap[$staffId]['sakura_insurance_count'] = (int) $this->num($clinicRow->sakura_insurance_count ?? 0);
-            $staffMap[$staffId]['sakura_private_count'] = (int) $this->num($clinicRow->sakura_private_count ?? 0);
-            $staffMap[$staffId]['hinata_private'] = $this->num($clinicRow->hinata_private ?? 0);
-            $staffMap[$staffId]['hinata_insurance'] = $this->num($clinicRow->hinata_insurance ?? 0);
-            $staffMap[$staffId]['hinata_insurance_count'] = (int) $this->num($clinicRow->hinata_insurance_count ?? 0);
-            $staffMap[$staffId]['hinata_private_count'] = (int) $this->num($clinicRow->hinata_private_count ?? 0);
-        }
-
-        foreach ($this->salesImportService->totalsByStaff(array_keys($staffMap), $payrollYear, $payrollMonth) as $homeVisitRow) {
-            $staffId = str_pad(trim((string) ($homeVisitRow['staff_id'] ?? '')), 3, '0', STR_PAD_LEFT);
-            if ($staffId === '' || !isset($staffMap[$staffId])) {
-                continue;
-            }
-
-            $staffMap[$staffId]['home_visit_count'] = (int) ($homeVisitRow['people_count'] ?? 0);
-            $staffMap[$staffId]['home_visit_sales'] = $this->salesImportService->homeVisitSalesTotal($homeVisitRow);
-        }
-
-        $rows = [];
-        foreach ($staffMap as $row) {
-            $storeInsuranceTotal = $row['sakura_insurance'] + $row['hinata_insurance'];
-            $storePrivateTotal = $row['sakura_private'] + $row['hinata_private'];
-            $storeSalesTotal = $storeInsuranceTotal + $storePrivateTotal;
-            $salesTotal = $storeSalesTotal + $row['home_visit_sales'];
-
-            if (
-                abs($salesTotal) < 0.0000001
-                && $row['sakura_insurance_count'] === 0
-                && $row['sakura_private_count'] === 0
-                && $row['hinata_insurance_count'] === 0
-                && $row['hinata_private_count'] === 0
-            ) {
-                continue;
-            }
-
-            $row['store_insurance_total'] = $storeInsuranceTotal;
-            $row['store_private_total'] = $storePrivateTotal;
-            $row['store_sales_total'] = $storeSalesTotal;
-            $row['sales_total'] = $salesTotal;
-            $rows[] = $row;
-        }
-
-        usort($rows, static fn(array $a, array $b): int => $b['sales_total'] <=> $a['sales_total']);
-
-        $totals = [];
-        foreach (['sakura_private', 'sakura_insurance', 'sakura_insurance_count', 'sakura_private_count', 'hinata_private', 'hinata_insurance', 'hinata_insurance_count', 'hinata_private_count', 'store_insurance_total', 'store_private_total', 'home_visit_count', 'home_visit_sales', 'sales_total'] as $key) {
-            $totals[$key] = array_sum(array_map(static fn(array $row): float|int => $row[$key], $rows));
-        }
+        ['rows' => $rows, 'totals' => $totals] = $sales->monthly($salesYear, $salesMonth, $this->allStaffOptions());
 
         return view('admin_v2.work.payroll.home_visit_sales_print', [
             'selectedPaymentDate' => $selectedPaymentDate,
@@ -883,6 +769,18 @@ class PayrollV2Controller extends Controller
         ]);
     }
 
+
+    public function personalSalesRanking(Request $request, \App\Services\Admin\V2\Payroll\PayrollV2PersonalSalesService $sales): View
+    {
+        $input = $request->validate([
+            'year' => ['nullable', 'integer', 'between:2000,2098'],
+            'half' => ['nullable', 'in:first,second'],
+        ]);
+        $year = (int) ($input['year'] ?? (now()->month < 4 ? now()->year - 1 : now()->year));
+        $half = $input['half'] ?? (now()->month >= 4 && now()->month <= 9 ? 'first' : 'second');
+        $ranking = $sales->halfYear($year, $half, $this->allStaffOptions());
+        return view('admin_v2.work.payroll.personal_sales_ranking', compact('year', 'half', 'ranking'));
+    }
 
     // 委託メニュー売上
 

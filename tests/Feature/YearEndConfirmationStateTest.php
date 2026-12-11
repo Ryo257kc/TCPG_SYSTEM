@@ -58,10 +58,10 @@ class YearEndConfirmationStateTest extends TestCase
         self::assertSame(1, $this->controller()->toggleNenTyoLock(1)->getData(true)['edit_lock']);
     }
 
-    public function test_unlock_preserves_confirmation_including_legacy_locked_rows(): void
+    public function test_unlock_does_not_invent_confirmation_for_rows_with_missing_status(): void
     {
         [, $query] = $this->database('', 1);
-        $query->shouldReceive('update')->once()->with(['edit_lock' => 0, 'application_status' => 'confirmed'])->andReturn(1);
+        $query->shouldReceive('update')->once()->with(['edit_lock' => 0])->andReturn(1);
         self::assertSame(0, $this->controller()->toggleNenTyoLock(1)->getData(true)['edit_lock']);
     }
 
@@ -123,17 +123,16 @@ class YearEndConfirmationStateTest extends TestCase
         $method = new \ReflectionMethod($controller, 'resolveApplicationStatus');
         self::assertSame('confirmed', $method->invoke($controller, (object) ['application_status' => 'confirmed', 'edit_lock' => 0]));
         self::assertSame('finalized', $method->invoke($controller, (object) ['application_status' => 'confirmed', 'edit_lock' => 1]));
-        self::assertSame('finalized', $method->invoke($controller, (object) ['application_status' => null, 'edit_lock' => 1]));
+        self::assertSame('', $method->invoke($controller, (object) ['application_status' => null, 'edit_lock' => 1]));
     }
 
     public function test_confirmed_application_can_be_recalculated_but_finalized_cannot(): void
     {
         [, $query] = $this->database('confirmed', 0);
         $controller = $this->controller();
-        $calculation = Mockery::mock(\App\Services\Admin\V2\YearEndAdjustment\YearEndCalculationService::class);
-        $calculation->shouldReceive('calculateYearEndPayload')->once()->with(Mockery::type('object'), 'TEST', 2026)->andReturn(['year_tax' => 123]);
-        (new \ReflectionProperty($controller, 'calculationService'))->setValue($controller, $calculation);
-        $query->shouldReceive('update')->once()->with(['year_tax' => 123])->andReturn(1);
+        $calculation = Mockery::mock(\App\Services\Admin\V2\YearEndAdjustment\YearEndRecalculationService::class);
+        $calculation->shouldReceive('recalculate')->once()->with(1)->andReturnTrue();
+        $this->app->instance(\App\Services\Admin\V2\YearEndAdjustment\YearEndRecalculationService::class, $calculation);
         $controller->calculateSingle(Request::create('/'), 1);
     }
 

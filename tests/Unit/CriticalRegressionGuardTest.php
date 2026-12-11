@@ -60,17 +60,17 @@ class CriticalRegressionGuardTest extends TestCase
      * 年末調整の扶養控除一覧（fuyoRows）が同じ理由で空を返すと、
      * registration_dateでの絞り込み・並び替えが効かなくなる。
      */
-    public function test_year_end_adjustment_fuyo_rows_uses_dbo_prefix_for_column_listing(): void
+    public function test_year_end_adjustment_fuyo_rows_uses_dbo_and_never_omits_year_filter(): void
     {
         $path = self::projectPath('app/Http/Controllers/Admin/V2/YearEndAdjustmentV2Controller.php');
         $source = file_get_contents($path);
 
         $this->assertNotFalse($source, "{$path} が読み込めません。");
-        $this->assertMatchesRegularExpression(
-            "/getColumnListing\\('dbo\\.mx_fuyo'\\)/",
-            $source,
-            'YearEndAdjustmentV2Controller::fuyoRows()のgetColumnListing()呼び出しからdbo.プレフィックスが外れています。'
-        );
+        $start=strpos($source,'private function fuyoRows');
+        $end=strpos($source,'private function hokenRows',$start);
+        $body=substr($source,$start,$end-$start);
+        $this->assertStringContainsString("table('dbo.mx_fuyo')",$body);
+        $this->assertStringContainsString("whereYear('registration_date', \$targetYear)",$body);
     }
 
     /**

@@ -71,17 +71,16 @@ class YearEndAttachmentAccessTest extends TestCase
         $query->shouldReceive('first')->once()->andReturn($row);
     }
 
-    public function test_supported_jpeg_is_saved_with_its_actual_format_without_real_storage_writes(): void
+    public function test_failed_image_processing_never_falls_back_to_saving_unprocessed_image(): void
     {
         $file = Mockery::mock(UploadedFile::class);
         $file->shouldReceive('isValid')->once()->andReturnTrue();
         $file->shouldReceive('getMimeType')->andReturn('image/jpeg');
         $file->shouldReceive('getClientOriginalExtension')->andReturn('jpg');
         $file->shouldReceive('getRealPath')->andReturn(__DIR__ . '/nonexistent-upload');
-        $file->shouldReceive('storeAs')->once()->with('test', 'camera.jpg', 'local')->andReturn('test/camera.jpg');
-        $file->shouldReceive('getClientOriginalName')->once()->andReturn('camera.jpg');
-        $saved = (new CertificateFileService())->store($file, 'test', 'camera');
-        self::assertSame('test/camera.jpg', $saved['path']);
+        $file->shouldNotReceive('storeAs');
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        (new CertificateFileService())->store($file, 'test', 'camera');
     }
 
     public function test_storage_failure_is_reported_instead_of_returning_an_empty_attachment_path(): void

@@ -178,6 +178,10 @@ class ReportV2BonusPaymentService
 
         $staffMap = [];
         foreach ($staffRows as $staffRow) {
+            // 委託報酬の賞与区分データは社会保険の賞与支払届には載せない。
+            if (str_contains(trim((string) ($staffRow->staff_division ?? '')), '業務委託')) {
+                continue;
+            }
             $staffId = trim((string) ($staffRow->staff_id ?? ''));
             if ($staffId === '') {
                 continue;

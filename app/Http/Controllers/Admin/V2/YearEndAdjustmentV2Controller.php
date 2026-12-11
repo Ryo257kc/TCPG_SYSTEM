@@ -15,7 +15,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 use setasign\Fpdi\Tcpdf\Fpdi;
 
@@ -50,7 +49,7 @@ class YearEndAdjustmentV2Controller extends Controller
     {
         $targetYear = (int) $request->query('target_year', date('Y'));
         if ($targetYear < 2000 || $targetYear > 2100) {
-            $targetYear = (int) date('Y');
+            abort(422, '対象年が不正です。当年への置換は行いません。');
         }
 
         $rows = [];
@@ -121,7 +120,7 @@ class YearEndAdjustmentV2Controller extends Controller
                     'staff_name' => $staffDetail['staff_name'],
                     'nyu_date' => $staffDetail['nyu_date'],
                     'tai_date' => $staffDetail['tai_date'],
-                    'tax_amount' => $staffDetail['tax_amount'] ?? '',
+                    'tax_amount' => trim((string) ($nenTyo->tax_amount ?? '')),
                     'nyu_date_in_target_year' => $nyuDateInTargetYear,
                     'tai_date_in_target_year' => $taiDateInTargetYear,
                     'status' => $status,
@@ -325,6 +324,7 @@ class YearEndAdjustmentV2Controller extends Controller
         foreach ($editableKeys as $key) {
             if (array_key_exists($key, $values)) {
                 $value = trim((string) $values[$key]);
+                if ($key === 'tax_amount') $value = $this->calculationService->requireTaxAmount($value);
                 $payload[$key] = $value !== '' ? $value : null;
             }
         }
@@ -372,6 +372,7 @@ class YearEndAdjustmentV2Controller extends Controller
         $templatePath = $this->yearEndPdfTemplatePath($targetYear, 'hoken_koujyo_shinkoku');
         $staff = $this->staffDetail($staffId, $application->section ?? null);
         $nenTyo = $this->nenTyoDetail($application, $staffId, $targetYear);
+        $staff['tax_amount'] = $nenTyo['tax_amount'] ?? null;
         $grouped = $this->groupHokenRows($this->hokenRows($staffId, $targetYear));
 
         $previewDir = storage_path("app/year_end/previews/{$targetYear}/{$staffId}");
@@ -390,7 +391,8 @@ class YearEndAdjustmentV2Controller extends Controller
 
         // 1ページの各欄に収まる行数を超えた保険情報は、実務で保険料控除申告書を複数枚使うのに合わせて
         // 同じ様式のページを必要な枚数だけ複製し、超過分を後続ページへ回す（データを黙って切り捨てない）。
-        $pageCount = $this->hokenPageCount($grouped);
+        $templateYear = (int) basename(dirname($templatePath));
+        $pageCount = $this->hokenPageCount($grouped, $templateYear);
 
         for ($pageIndex = 0; $pageIndex < $pageCount; $pageIndex++) {
             $templateId = $pdf->importPage(1);
@@ -398,7 +400,7 @@ class YearEndAdjustmentV2Controller extends Controller
             $pdf->AddPage($size['width'] > $size['height'] ? 'L' : 'P', [$size['width'], $size['height']]);
             $pdf->useTemplate($templateId);
 
-            $this->writeHokenPreviewPage($pdf, $targetYear, $staff, $nenTyo, $grouped, $pageIndex);
+            $this->writeHokenPreviewPage($pdf, $targetYear, $staff, $nenTyo, $grouped, $pageIndex, $templateYear);
         }
 
         $pdf->Output($outputPath, 'F');
@@ -424,46 +426,7 @@ class YearEndAdjustmentV2Controller extends Controller
      */
     private function groupHokenRows(array $hokenRows): array
     {
-        $grouped = [
-            'general' => [],
-            'nursing' => [],
-            'pension' => [],
-            'earthquake' => [],
-            'old_long_term' => [],
-            'social_insurance' => [],
-            'kikou' => [],
-            'kigyo' => [],
-            'kojin' => [],
-            'shinshin' => [],
-        ];
-
-        foreach ($hokenRows as $row) {
-            $category = trim((string) ($row['category'] ?? ''));
-
-            if (str_contains($category, '旧長期')) {
-                $grouped['old_long_term'][] = $row;
-            } elseif (str_contains($category, '地震')) {
-                $grouped['earthquake'][] = $row;
-            } elseif (str_contains($category, '介護')) {
-                $grouped['nursing'][] = $row;
-            } elseif (str_contains($category, '社会保険')) {
-                $grouped['social_insurance'][] = $row;
-            } elseif (str_contains($category, '機構')) {
-                $grouped['kikou'][] = $row;
-            } elseif (str_contains($category, '企業型')) {
-                $grouped['kigyo'][] = $row;
-            } elseif (str_contains($category, '個人型')) {
-                $grouped['kojin'][] = $row;
-            } elseif (str_contains($category, '心身障害')) {
-                $grouped['shinshin'][] = $row;
-            } elseif (str_contains($category, '個人年金') || str_contains($category, '年金')) {
-                $grouped['pension'][] = $row;
-            } elseif (str_contains($category, '一般')) {
-                $grouped['general'][] = $row;
-            }
-        }
-
-        return $grouped;
+        return app(\App\Services\Admin\V2\YearEndAdjustment\YearEndInsuranceCalculationService::class)->groupRows($hokenRows);
     }
 
     /**
@@ -471,15 +434,26 @@ class YearEndAdjustmentV2Controller extends Controller
      *
      * @param array<string, list<array<string, string>>> $grouped
      */
-    private function hokenPageCount(array $grouped): int
+    private function hokenCapacities(int $templateYear): array
+    {
+        return $templateYear >= 2026
+            ? array_replace(self::HOKEN_ROW_CAPACITY, ['nursing' => 3, 'pension' => 3, 'social_insurance' => 2])
+            : self::HOKEN_ROW_CAPACITY;
+    }
+
+    private function hokenPageCount(array $grouped, int $templateYear = 2025): int
     {
         $pageCount = 1;
-        foreach (self::HOKEN_ROW_CAPACITY as $section => $capacity) {
+        foreach ($this->hokenCapacities($templateYear) as $section => $capacity) {
             $count = count($grouped[$section] ?? []);
             if ($count === 0) {
                 continue;
             }
             $pageCount = max($pageCount, (int) ceil($count / $capacity));
+        }
+
+        if ($templateYear >= 2026) {
+            $pageCount = max($pageCount, (int) ceil((count($grouped['earthquake'] ?? []) + count($grouped['old_long_term'] ?? [])) / 2));
         }
 
         return $pageCount;
@@ -495,59 +469,78 @@ class YearEndAdjustmentV2Controller extends Controller
      *
      * @param array<string, list<array<string, string>>> $grouped
      */
-    private function writeHokenPreviewPage(Fpdi $pdf, int $targetYear, array $staff, array $nenTyo, array $grouped, int $pageIndex): void
+    private function writeHokenPreviewPage(Fpdi $pdf, int $targetYear, array $staff, array $nenTyo, array $grouped, int $pageIndex, int $templateYear = 2025): void
     {
         $pdf->SetTextColor(255, 0, 0);
         $pdf->SetFont('kozminproregular', '', 7);
 
-        $this->writeHokenHeader($pdf, $targetYear, $staff);
+        $this->writeHokenHeader($pdf, $targetYear, $staff, $templateYear);
+        $capacities = $this->hokenCapacities($templateYear);
 
         // 年齢23歳未満の扶養親族を有する場合の一般生命保険料控除の特例（令和8・9年分限定）
         // の対象か。ページ内で複数回使うのでここで1回だけ判定する。
-        $hasDependentUnder23 = $this->calculationService->hasDependentUnder23(
+        $hasDependentUnder23 = in_array($targetYear, [2026,2027], true) ? $this->calculationService->hasDependentUnder23(
             (string) ($staff['staff_id'] ?? ''),
             $targetYear
-        );
+        ) : false;
 
         // 生命保険料控除：一般／介護医療／個人年金。それぞれ自分の上限行数ぶんだけこのページの区間を表示する。
         // 例：一般は4行/ページなので、2ページ目は5〜8件目を表示する。
         foreach (['general', 'nursing', 'pension'] as $section) {
-            $capacity = self::HOKEN_ROW_CAPACITY[$section];
+            $capacity = $capacities[$section];
             $rows = array_slice($grouped[$section], $pageIndex * $capacity, $capacity);
             foreach ($rows as $index => $row) {
-                $this->writeHokenLifeInsuranceRow($pdf, $row, $section, $index, $nenTyo, $targetYear, $hasDependentUnder23);
+                $this->writeHokenLifeInsuranceRow($pdf, $row, $section, $index, $nenTyo, $targetYear, $hasDependentUnder23, $templateYear);
             }
         }
 
         // 地震保険料控除：地震／旧長期損害保険
-        foreach (['earthquake', 'old_long_term'] as $section) {
-            $capacity = self::HOKEN_ROW_CAPACITY[$section];
-            $rows = array_slice($grouped[$section], $pageIndex * $capacity, $capacity);
-            foreach ($rows as $index => $row) {
-                $this->writeHokenEarthquakeRow($pdf, $row, $section, $index, $nenTyo);
+        if ($templateYear >= 2026) {
+            // 令和8年の地震・旧長期は同じ2つの契約欄を共有する。
+            $contracts = [];
+            foreach (['earthquake', 'old_long_term'] as $section) {
+                foreach ($grouped[$section] as $row) {
+                    $contracts[] = ['section' => $section, 'row' => $row];
+                }
+            }
+            foreach (array_slice($contracts, $pageIndex * 2, 2) as $index => $contract) {
+                $this->writeHokenEarthquakeRow($pdf, $contract['row'], $contract['section'], $index, $nenTyo, $templateYear);
+            }
+            if ($contracts !== []) {
+                $this->writePdfTextRightSized($pdf, 274, 87, (string) ($nenTyo['jishin_fee'] ?? ''), 7, 16);
+                $this->writePdfTextRightSized($pdf, 274, 95, (string) ($nenTyo['kyu_songai_fee'] ?? ''), 7, 16);
+            }
+        } else {
+            foreach (['earthquake', 'old_long_term'] as $section) {
+                $capacity = self::HOKEN_ROW_CAPACITY[$section];
+                $rows = array_slice($grouped[$section], $pageIndex * $capacity, $capacity);
+                foreach ($rows as $index => $row) {
+                    $this->writeHokenEarthquakeRow($pdf, $row, $section, $index, $nenTyo);
+                }
             }
         }
 
         // 社会保険料控除欄
-        $socialCapacity = self::HOKEN_ROW_CAPACITY['social_insurance'];
+        $socialCapacity = $capacities['social_insurance'];
         $socialRows = array_slice($grouped['social_insurance'], $pageIndex * $socialCapacity, $socialCapacity);
         foreach ($socialRows as $index => $row) {
-            $this->writeHokenSocialInsuranceRow($pdf, $row, $index);
+            $this->writeHokenSocialInsuranceRow($pdf, $row, $index, $templateYear);
         }
 
         // 小規模企業共済等掛金控除欄と各「合計（控除額）」欄も、2ページ目以降だけ空欄だと見づらいため全ページに書く。
-        $this->writeHokenSmallBusinessRow($pdf, $grouped['kikou'], 'kikou');
-        $this->writeHokenSmallBusinessRow($pdf, $grouped['kigyo'], 'kigyo');
-        $this->writeHokenSmallBusinessRow($pdf, $grouped['kojin'], 'kojin');
-        $this->writeHokenSmallBusinessRow($pdf, $grouped['shinshin'], 'shinshin');
+        $this->writeHokenSmallBusinessRow($pdf, $grouped['kikou'], 'kikou', $templateYear);
+        $this->writeHokenSmallBusinessRow($pdf, $grouped['kigyo'], 'kigyo', $templateYear);
+        $this->writeHokenSmallBusinessRow($pdf, $grouped['kojin'], 'kojin', $templateYear);
+        $this->writeHokenSmallBusinessRow($pdf, $grouped['shinshin'], 'shinshin', $templateYear);
 
         // 各控除の「合計（控除額）」欄は、帳票側で再計算せず mx_nen_tyo の申告済み保存値を表示する。
-        $this->writeHokenAggregateSection($pdf, $nenTyo);
+        $this->writeHokenAggregateSection($pdf, $nenTyo, $templateYear);
     }
 
-    private function writeHokenHeader(Fpdi $pdf, int $targetYear, array $staff): void
+    private function writeHokenHeader(Fpdi $pdf, int $targetYear, array $staff, int $templateYear = 2025): void
     {
-        $companyName = trim((string) ($staff['company_name'] ?? $staff['company'] ?? ''));
+        $offsetY = $templateYear >= 2026 ? -6.0 : 0.0;
+        $companyName = trim((string) ($staff['company_name'] ?? ''));
         $companyNumber = trim((string) ($staff['corporate_number'] ?? ''));
         $companyAddress = trim((string) ($staff['company_address'] ?? ''));
         $staffFuri = trim((string) ($staff['staff_name_furi'] ?? ''));
@@ -558,14 +551,22 @@ class YearEndAdjustmentV2Controller extends Controller
         // $this->writePdfTextSized($pdf, 150, 8, "{$targetYear}年分", 9, 20);
 
         // 給与の支払者欄（左上）
-        $this->writePdfTextSized($pdf, 55, 22, $companyName, 11, 55);
-        $this->writePdfDigitsSized($pdf, 55, 32, $companyNumber, 6.4, 11);
-        $this->writePdfWrappedTextSized($pdf, 55, 40, $companyAddress, 55, 3.5, 2, 8);
+        $this->writePdfTextSized($pdf, 55, 22 + $offsetY, $companyName, 11, 55);
+        $this->writePdfDigitsSized($pdf, 55, 32 + $offsetY, $companyNumber, 6.4, 11);
+        if ($templateYear >= 2026) {
+            $this->writePdfTextInBox($pdf, 55, 33, 81, 5.5, $companyAddress, 8);
+        } else {
+            $this->writePdfWrappedTextSized($pdf, 55, 40, $companyAddress, 55, 3.5, 2, 8);
+        }
 
         // あなた（本人）欄（右上）
-        $this->writePdfTrackedTextSized($pdf, 165, 20, $staffFuri, 8, 1.2, 20);
-        $this->writePdfTextSized($pdf, 165, 27, $staffName, 11, 40);
-        $this->writePdfWrappedTextSized($pdf, 165, 37, $address, 55, 3.5, 2, 8);
+        $this->writePdfTrackedTextSized($pdf, 165, 20 + $offsetY, $staffFuri, 8, 1.2, 20);
+        $this->writePdfTextSized($pdf, 165, 27 + $offsetY, $staffName, 11, 40);
+        if ($templateYear >= 2026) {
+            $this->writePdfTextInBox($pdf, 165, 30, 80, 8, $address, 8);
+        } else {
+            $this->writePdfWrappedTextSized($pdf, 165, 37, $address, 55, 3.5, 2, 8);
+        }
     }
 
     /**
@@ -575,8 +576,9 @@ class YearEndAdjustmentV2Controller extends Controller
      * 座標・フォントサイズ・文字間・最大幅がすべて1行で見えるので、他のフィールドを
      * 探さずにその行だけを個別に調整できる。行を増やす場合はHOKEN_ROW_CAPACITYも増やすこと。
      */
-    private function writeHokenLifeInsuranceRow(Fpdi $pdf, array $row, string $section, int $index, array $nenTyo, int $targetYear, bool $hasDependentUnder23): void
+    private function writeHokenLifeInsuranceRow(Fpdi $pdf, array $row, string $section, int $index, array $nenTyo, int $targetYear, bool $hasDependentUnder23, int $templateYear = 2025): void
     {
+        $modern = $templateYear >= 2026;
         $company = (string) ($row['insurance_company'] ?? '');
         $type = (string) ($row['insurance_type'] ?? '');
         $period = (string) ($row['insurance_period'] ?? '');
@@ -587,8 +589,12 @@ class YearEndAdjustmentV2Controller extends Controller
 
         // 一般生命
         if ($section === 'general') {
-            $rowOffset = $index * 8.0;
-            $this->writePdfWrappedTextSized($pdf, 22.0, 62.0 + $rowOffset, $company, 25, 3.0, 2, 7);
+            $rowOffset = $modern ? $index * 7.0 - 10.7 : $index * 8.0;
+            if ($modern) {
+                $this->writePdfTextInBox($pdf, 22, 62 + $rowOffset, 24, 5.3, $company, 7);
+            } else {
+                $this->writePdfWrappedTextSized($pdf, 22.0, 62.0 + $rowOffset, $company, 25, 3.0, 2, 7);
+            }
             $this->writePdfWrappedTextSized($pdf, 48.0, 62.0 + $rowOffset, $type, 11, 3.0, 2, 7);
             $this->writePdfTextSized($pdf, 63.0, 63.0 + $rowOffset, $period, 6.5, 16);
             $this->writePdfWrappedTextSized($pdf, 75.0, 63.0 + $rowOffset, $contractor, 18, 3.0, 2, 7);
@@ -618,12 +624,27 @@ class YearEndAdjustmentV2Controller extends Controller
                 $combined = min($calc1 + $calc2, $generalCombinedCap);
                 $chosen = max($calc2, $combined);
 
+                if ($modern) {
+                    $ordinary = $this->hokenLifeInsuranceCalc1($a);
+                    $this->writePdfTextRightSized($pdf, 53, 81, (string) ($nenTyo['shin_seimei_fee'] ?? ''), 7, 16);
+                    $this->writePdfTextRightSized($pdf, 58, 94.5, (string) ($nenTyo['kyu_seimei_fee'] ?? ''), 7, 16);
+                    $this->writePdfTextRightSized($pdf, 118.5, 81, number_format($ordinary, 0), 7, 14);
+                    $this->writePdfTextRightSized($pdf, 158.5, 81, number_format(min($ordinary + $calc2, 40000), 0), 7, 14);
+                    if ($hasDependentUnder23) {
+                        $this->writePdfTextRightSized($pdf, 118.5, 87.5, number_format($calc1, 0), 7, 14);
+                        $this->writePdfTextRightSized($pdf, 158.5, 87.5, number_format($combined, 0), 7, 14);
+                    }
+                    $this->writePdfTextRightSized($pdf, 118.5, 94.5, number_format($calc2, 0), 7, 14);
+                    $this->writePdfTextRightSized($pdf, 158.5, 94.5, number_format($chosen, 0), 7, 14);
+                    $this->drawPdfCircleMark($pdf, 60.2, $hasDependentUnder23 ? 88.0 : 80.1, 1.5);
+                } else {
                 $this->writePdfTextRightSized($pdf, 56.0, 96.0, (string) ($nenTyo['shin_seimei_fee'] ?? ''), 7, 16); // A
                 $this->writePdfTextRightSized($pdf, 56.0, 104.0, (string) ($nenTyo['kyu_seimei_fee'] ?? ''), 7, 16); // B
                 $this->writePdfTextRightSized($pdf, 113.0, 96.0, number_format($calc1, 0), 7, 14); // Aを計算式Iに当てはめた額
                 $this->writePdfTextRightSized($pdf, 155.0, 96.0, number_format($combined, 0), 7, 14); // 計(①+②)を最高40,000円で頭打ち
                 $this->writePdfTextRightSized($pdf, 113.0, 104.0, number_format($calc2, 0), 7, 14); // Bを計算式IIに当てはめた額
                 $this->writePdfTextRightSized($pdf, 155.0, 104.0, number_format($chosen, 0), 7, 14); // ②と③のいずれか大きい金額
+                }
             }
             return;
         }
@@ -631,8 +652,12 @@ class YearEndAdjustmentV2Controller extends Controller
         // 介護保険
         if ($section === 'nursing') {
             // 介護医療保険料には新・旧の区分が存在しないため丸印は出さない。
-            $rowOffset = $index * 8.0;
-            $this->writePdfWrappedTextSized($pdf, 22.0, 111.0 + $rowOffset, $company, 25, 3.0, 2, 7);
+            $rowOffset = $modern ? $index * 7.5 - 11.5 : $index * 8.0;
+            if ($modern) {
+                $this->writePdfTextInBox($pdf, 22, 111 + $rowOffset, 24, 5.3, $company, 7);
+            } else {
+                $this->writePdfWrappedTextSized($pdf, 22.0, 111.0 + $rowOffset, $company, 25, 3.0, 2, 7);
+            }
             $this->writePdfWrappedTextSized($pdf, 48.0, 111.0 + $rowOffset, $type, 11, 3.0, 2, 7);
             $this->writePdfTextSized($pdf, 63.0, 111.0 + $rowOffset, $period, 6.5, 16);
             $this->writePdfWrappedTextSized($pdf, 75.0, 111.0 + $rowOffset, $contractor, 18, 3.0, 2, 7);
@@ -643,28 +668,35 @@ class YearEndAdjustmentV2Controller extends Controller
             if ($index === 0) {
                 $c = $this->money($nenTyo['kaigo_fee'] ?? 0);
                 $calc = $this->hokenLifeInsuranceCalc1($c);
-                $this->writePdfTextRightSized($pdf, 56.0, 135.0, (string) ($nenTyo['kaigo_fee'] ?? ''), 7, 16); // C
-                $this->writePdfTextRightSized($pdf, 155.0, 135.0, number_format($calc, 0), 7, 14); // ⑦
+                $this->writePdfTextRightSized($pdf, 56.0, $modern ? 123.5 : 135.0, (string) ($nenTyo['kaigo_fee'] ?? ''), 7, 16); // C
+                $this->writePdfTextRightSized($pdf, 155.0, $modern ? 123.5 : 135.0, number_format($calc, 0), 7, 14); // ⑦
             }
             return;
         }
 
         // pension（個人年金）
-        $rowOffset = $index * 6.0;
-        $this->writePdfWrappedTextSized($pdf, 22.0, 141.0 + $rowOffset, $company, 25, 3.0, 2, 7);
+        $rowOffset = $modern ? $index * 7.7 - 11.7 : $index * 6.0;
+        if ($modern) {
+            $this->writePdfTextInBox($pdf, 22, 141 + $rowOffset, 24, 5.3, $company, 7);
+        } else {
+            $this->writePdfWrappedTextSized($pdf, 22.0, 141.0 + $rowOffset, $company, 25, 3.0, 2, 7);
+        }
         $this->writePdfWrappedTextSized($pdf, 48.0, 141.0 + $rowOffset, $type, 11, 3.0, 2, 7);
         $this->writePdfTextSized($pdf, 63.0, 141.0 + $rowOffset, $period, 6.5, 16);
         $this->writePdfWrappedTextSized($pdf, 75.0, 141.0 + $rowOffset, $contractor, 18, 3.0, 2, 7);
         $this->writePdfWrappedTextSized($pdf, 94.0, 141.0 + $rowOffset, $recipient, 18, 3.0, 2, 7);
         // 「新・旧」は左右に印字されているため、Yは行のまま、Xだけ左(新)・右(旧)にずらす。
         if (str_contains($appliedSystem, '新')) {
-            $this->drawPdfCircleMark($pdf, 124.0, 141.0 + $rowOffset, 1.8);
+            $this->drawPdfCircleMark($pdf, $modern ? 125.5 : 124.0, ($modern ? 143.5 : 141.0) + $rowOffset, 1.8);
         } elseif (str_contains($appliedSystem, '旧')) {
-            $this->drawPdfCircleMark($pdf, 128.0, 141.0 + $rowOffset, 1.8);
+            $this->drawPdfCircleMark($pdf, $modern ? 129.0 : 128.0, ($modern ? 143.5 : 141.0) + $rowOffset, 1.8);
         }
         $this->writePdfTextRightSized($pdf, 148.0, 141.0 + $rowOffset, $amount, 8, 16);
         $pensionStart = (string) ($row['pension_payment_start_date'] ?? '');
-        $this->writePdfTextSized($pdf, 73.0, 145.0 + $rowOffset, $pensionStart, 6.5, 18);
+        if ($modern && $pensionStart !== '') {
+            $this->fillPdfRect($pdf, 100.8, 144.7 + $rowOffset, 21, 2.4, [255, 255, 255]);
+        }
+        $this->writePdfTextSized($pdf, $modern ? 101.0 : 73.0, 145.0 + $rowOffset, $pensionStart, $modern ? 6.0 : 6.5, 18);
 
         // 「(a)のうち新/旧保険料等の合計額」欄(D/E)と、計算式Ⅰ・Ⅱの中間結果。1行目だけ書く。
         if ($index === 0) {
@@ -675,20 +707,21 @@ class YearEndAdjustmentV2Controller extends Controller
             $combined = min($calc1 + $calc2, 40000.0);
             $chosen = max($calc2, $combined);
 
-            $this->writePdfTextRightSized($pdf, 56.0, 167.0, (string) ($nenTyo['shin_nenkin_fee'] ?? ''), 7, 16); // D
-            $this->writePdfTextRightSized($pdf, 56.0, 175.0, (string) ($nenTyo['kyu_nenkin_fee'] ?? ''), 7, 16); // E
-            $this->writePdfTextRightSized($pdf, 113.0, 167.0, number_format($calc1, 0), 7, 14); // ④(個人年金)
-            $this->writePdfTextRightSized($pdf, 155.0, 167.0, number_format($combined, 0), 7, 14); // ⑥
-            $this->writePdfTextRightSized($pdf, 113.0, 175.0, number_format($calc2, 0), 7, 14); // ⑤
-            $this->writePdfTextRightSized($pdf, 155.0, 175.0, number_format($chosen, 0), 7, 14); // ⑧
+            $this->writePdfTextRightSized($pdf, 56.0, $modern ? 154.5 : 167.0, (string) ($nenTyo['shin_nenkin_fee'] ?? ''), 7, 16); // D
+            $this->writePdfTextRightSized($pdf, 56.0, $modern ? 162.0 : 175.0, (string) ($nenTyo['kyu_nenkin_fee'] ?? ''), 7, 16); // E
+            $this->writePdfTextRightSized($pdf, 113.0, $modern ? 154.5 : 167.0, number_format($calc1, 0), 7, 14); // ④(個人年金)
+            $this->writePdfTextRightSized($pdf, 155.0, $modern ? 154.5 : 167.0, number_format($combined, 0), 7, 14); // ⑥
+            $this->writePdfTextRightSized($pdf, 113.0, $modern ? 162.0 : 175.0, number_format($calc2, 0), 7, 14); // ⑤
+            $this->writePdfTextRightSized($pdf, 155.0, $modern ? 162.0 : 175.0, number_format($chosen, 0), 7, 14); // ⑧
         }
     }
 
     /**
      * 地震保険料控除：地震／旧長期損害保険の各行を書く。書き方はwriteHokenLifeInsuranceRowと同じ。
      */
-    private function writeHokenEarthquakeRow(Fpdi $pdf, array $row, string $section, int $index, array $nenTyo): void
+    private function writeHokenEarthquakeRow(Fpdi $pdf, array $row, string $section, int $index, array $nenTyo, int $templateYear = 2025): void
     {
+        $modern = $templateYear >= 2026;
         $company = (string) ($row['insurance_company'] ?? '');
         $type = (string) ($row['insurance_type'] ?? '');
         $period = (string) ($row['insurance_period'] ?? '');
@@ -698,34 +731,34 @@ class YearEndAdjustmentV2Controller extends Controller
         $amount = (string) ($row['declared_amount'] ?? '');
 
         if ($section === 'earthquake') {
-            $rowOffset = $index * 7.0;
-            $this->writePdfWrappedTextSized($pdf, 172.0, 65.0 + $rowOffset, $company, 20, 3.0, 2, 7);
+            $rowOffset = $modern ? $index * 14.34 - 8.0 : $index * 7.0;
+            $this->writePdfWrappedTextSized($pdf, 172.0, 65.0 + $rowOffset, $company, 12, 3.0, 2, 7);
             $this->writePdfWrappedTextSized($pdf, 190.0, 65.0 + $rowOffset, $type, 16, 3.0, 2, 7);
             $this->writePdfTextSized($pdf, 205.0, 65.0 + $rowOffset, $period, 6.5, 14);
             $this->writePdfWrappedTextSized($pdf, 224.0, 65.0 + $rowOffset, $residentName, 18, 3.0, 2, 7);
             // 区分欄。印字済みの「地震」という文字を囲む欄なので真円ではなく横長の楕円にする。
-            $this->drawPdfEllipseMark($pdf, 240.0, 63.5 + $rowOffset, 4.0, 2.0);
+            $this->drawPdfEllipseMark($pdf, 243.0, ($modern ? 66.8 : 63.5) + $rowOffset, 4.0, 2.0);
             $this->writePdfTextRightSized($pdf, 260.0, 65.0 + $rowOffset, $amount, 8, 16);
 
             // 「Ⓐのうち地震保険料の金額の合計額」欄(Ⓑ)。区分の合計欄なので1行目だけ書く。
-            if ($index === 0) {
+            if ($index === 0 && !$modern) {
                 $this->writePdfTextRightSized($pdf, 268.0, 87.0, (string) ($nenTyo['jishin_fee'] ?? ''), 7, 16);
             }
             return;
         }
 
         // old_long_term（旧長期損害保険）
-        $rowOffset = $index * 7.0;
-        $this->writePdfWrappedTextSized($pdf, 172.0, 79.0 + $rowOffset, $company, 20, 3.0, 2, 7);
+        $rowOffset = $modern ? $index * 14.34 - 22.0 : $index * 7.0;
+        $this->writePdfWrappedTextSized($pdf, 172.0, 79.0 + $rowOffset, $company, 12, 3.0, 2, 7);
         $this->writePdfWrappedTextSized($pdf, 190.0, 79.0 + $rowOffset, $type, 16, 3.0, 2, 7);
         $this->writePdfTextSized($pdf, 205.0, 79.0 + $rowOffset, $period, 6.5, 14);
         $this->writePdfWrappedTextSized($pdf, 224.0, 79.0 + $rowOffset, $residentName, 18, 3.0, 2, 7);
         // 区分欄。印字済みの「旧長期」という文字を囲む欄（3文字分なので地震より横幅を広めに）。
-        $this->drawPdfEllipseMark($pdf, 245.0, 77.5 + $rowOffset, 5.5, 2.0);
+        $this->drawPdfEllipseMark($pdf, $modern ? 243.0 : 245.0, ($modern ? 86.8 : 77.5) + $rowOffset, 5.5, 2.0);
         $this->writePdfTextRightSized($pdf, 260.0, 79.0 + $rowOffset, $amount, 8, 16);
 
         // 「Ⓐのうち旧長期損害保険料の金額の合計額」欄(Ⓒ)。区分の合計欄なので1行目だけ書く。
-        if ($index === 0) {
+        if ($index === 0 && !$modern) {
             $this->writePdfTextRightSized($pdf, 268.0, 88.0, (string) ($nenTyo['kyu_songai_fee'] ?? ''), 7, 16);
         }
     }
@@ -736,17 +769,7 @@ class YearEndAdjustmentV2Controller extends Controller
      */
     private function hokenLifeInsuranceCalc1(float $amount): float
     {
-        if ($amount <= 20000.0) {
-            return $amount;
-        }
-        if ($amount <= 40000.0) {
-            return ceil($amount * 0.5 + 10000.0);
-        }
-        if ($amount <= 80000.0) {
-            return ceil($amount * 0.25 + 20000.0);
-        }
-
-        return 40000.0;
+        return app(\App\Services\Admin\V2\YearEndAdjustment\YearEndInsuranceCalculationService::class)->newLife($amount);
     }
 
     /**
@@ -757,17 +780,7 @@ class YearEndAdjustmentV2Controller extends Controller
      */
     private function hokenNewLifeInsuranceCalcUnder23Special(float $amount): float
     {
-        if ($amount <= 30000.0) {
-            return $amount;
-        }
-        if ($amount <= 60000.0) {
-            return $amount * 0.5 + 15000.0;
-        }
-        if ($amount <= 120000.0) {
-            return $amount * 0.25 + 30000.0;
-        }
-
-        return 60000.0;
+        return app(\App\Services\Admin\V2\YearEndAdjustment\YearEndInsuranceCalculationService::class)->newLifeUnder23($amount);
     }
 
     /**
@@ -776,20 +789,10 @@ class YearEndAdjustmentV2Controller extends Controller
      */
     private function hokenLifeInsuranceCalc2(float $amount): float
     {
-        if ($amount <= 25000.0) {
-            return $amount;
-        }
-        if ($amount <= 50000.0) {
-            return ceil($amount * 0.5 + 12500.0);
-        }
-        if ($amount <= 100000.0) {
-            return ceil($amount * 0.25 + 25000.0);
-        }
-
-        return 50000.0;
+        return app(\App\Services\Admin\V2\YearEndAdjustment\YearEndInsuranceCalculationService::class)->oldLife($amount);
     }
 
-    private function writeHokenSocialInsuranceRow(Fpdi $pdf, array $row, int $index): void
+    private function writeHokenSocialInsuranceRow(Fpdi $pdf, array $row, int $index, int $templateYear = 2025): void
     {
         $type = (string) ($row['insurance_type'] ?? '');
         $payTo = (string) ($row['insurance_company'] ?? '');
@@ -798,7 +801,7 @@ class YearEndAdjustmentV2Controller extends Controller
         $payer = (string) ($row['policy_holder_name'] ?? '');
         $amount = (string) ($row['declared_amount'] ?? '');
 
-        $rowOffset = $index * 7.0;
+        $rowOffset = $templateYear >= 2026 ? $index * 7.62 - 1.7 : $index * 7.0;
         $this->writePdfWrappedTextSized($pdf, 172.0, 131.0 + $rowOffset, $type, 20, 3.0, 2, 7);
         $this->writePdfWrappedTextSized($pdf, 195.0, 131.0 + $rowOffset, $payTo, 25, 3.0, 2, 7);
         $this->writePdfWrappedTextSized($pdf, 225.0, 131.0 + $rowOffset, $payer, 20, 3.0, 2, 7);
@@ -806,7 +809,7 @@ class YearEndAdjustmentV2Controller extends Controller
     }
 
     /** @param list<array<string, string>> $rows */
-    private function writeHokenSmallBusinessRow(Fpdi $pdf, array $rows, string $kind): void
+    private function writeHokenSmallBusinessRow(Fpdi $pdf, array $rows, string $kind, int $templateYear = 2025): void
     {
         if ($rows === []) {
             return;
@@ -827,15 +830,18 @@ class YearEndAdjustmentV2Controller extends Controller
             'shinshin' => 176.0,
         ];
 
-        $this->writePdfTextRightSized($pdf, 288.0, $rowY[$kind], number_format($amount, 0), 7, 20);
+        if ($templateYear >= 2026) {
+            $rowY = ['kikou' => 163.8, 'kigyo' => 172.0, 'kojin' => 180.4, 'shinshin' => 188.5];
+        }
+        $this->writePdfTextRightSized($pdf, $templateYear >= 2026 ? 274.0 : 288.0, $rowY[$kind], number_format($amount, 0), 7, 20);
     }
 
-    private function writeHokenAggregateSection(Fpdi $pdf, array $nenTyo): void
+    private function writeHokenAggregateSection(Fpdi $pdf, array $nenTyo, int $templateYear = 2025): void
     {
         // 要確認：生命保険料控除額（一般・介護医療・新旧個人年金から国税庁の計算式で算出した最終額。
         // 帳票側では再計算せず mx_nen_tyo.seimei_fee_kou の保存値をそのまま表示する）
         $seimeiTotal = (string) ($nenTyo['seimei_fee_kou'] ?? '');
-        $this->writePdfTextRightSized($pdf, 155.0, 193.0, $seimeiTotal, 8, 16);
+        $this->writePdfTextRightSized($pdf, 155.0, $templateYear >= 2026 ? 176.5 : 193.0, $seimeiTotal, 8, 16);
 
         // 要確認：地震保険料控除額（mx_nen_tyo.jishun_fee_kou の保存値をそのまま表示）
         $jishunTotal = (string) ($nenTyo['jishun_fee_kou'] ?? '');
@@ -933,25 +939,28 @@ class YearEndAdjustmentV2Controller extends Controller
         foreach ($targets as $target) {
             // kiso/gensenBo/gensenHyouはnenTyo（mx_nen_tyoの保存値）が要る。fuyoは使わない。
             $nenTyo = $this->nenTyoDetail($target['application'], $target['staff_id'], $targetYear);
+            $target['staff']['tax_amount'] = $nenTyo['tax_amount'] ?? null;
 
             if ($templateKey === 'hoken_koujyo_shinkoku') {
                 // 保険料控除申告書だけは他の帳票と違い、テンプレート自体のページ数ではなく
                 // 本人の保険料データ量でページ数が変わる（hokenPreview()と同じ理由）。
                 // テンプレートの1ページ目を必要な枚数だけ複製する。
                 $grouped = $this->groupHokenRows($this->hokenRows($target['staff_id'], $targetYear));
-                $hokenPageCount = $this->hokenPageCount($grouped);
+                $templateYear = (int) basename(dirname($templatePath));
+                $hokenPageCount = $this->hokenPageCount($grouped, $templateYear);
                 $pdf->setSourceFile($templatePath);
                 for ($pageIndex = 0; $pageIndex < $hokenPageCount; $pageIndex++) {
                     $templateId = $pdf->importPage(1);
                     $size = $pdf->getTemplateSize($templateId);
                     $pdf->AddPage($size['width'] > $size['height'] ? 'L' : 'P', [$size['width'], $size['height']]);
                     $pdf->useTemplate($templateId);
-                    $this->writeHokenPreviewPage($pdf, $targetYear, $target['staff'], $nenTyo, $grouped, $pageIndex);
+                    $this->writeHokenPreviewPage($pdf, $targetYear, $target['staff'], $nenTyo, $grouped, $pageIndex, $templateYear);
                 }
                 continue;
             }
 
             $pageCount = $pdf->setSourceFile($templatePath);
+            if ($templateKey === 'gensen_tyoushu_bo') $pageCount = min($pageCount, 1);
             for ($pageNo = 1; $pageNo <= $pageCount; $pageNo++) {
                 $templateId = $pdf->importPage($pageNo);
                 $size = $pdf->getTemplateSize($templateId);
@@ -959,9 +968,9 @@ class YearEndAdjustmentV2Controller extends Controller
                 $pdf->useTemplate($templateId);
                 if ($pageNo === 1) {
                     match ($templateKey) {
-                        'fuyo_koujyo_shinkoku' => $this->writeFuyoPreview($pdf, $target['staff_id'], $targetYear, $target['staff']),
-                        'kiso_koujyo_shinkoku' => $this->writeKisoPreview($pdf, $nenTyo, $target['staff_id'], $targetYear, $target['staff']),
-                        'gensen_tyoushu_bo' => $this->writeGensenBoPreview($pdf, $target['staff_id'], $targetYear, $target['staff'], $nenTyo),
+                        'fuyo_koujyo_shinkoku' => $this->writeFuyoPreview($pdf, $target['staff_id'], $targetYear, $target['staff'], (int) basename(dirname($templatePath)), $nenTyo),
+                        'kiso_koujyo_shinkoku' => $this->writeKisoPreview($pdf, $nenTyo, $target['staff_id'], $targetYear, $target['staff'], (int) basename(dirname($templatePath))),
+                        'gensen_tyoushu_bo' => $this->writeGensenBoPreview($pdf, $target['staff_id'], $targetYear, $target['staff'], $nenTyo, (int) basename(dirname($templatePath))),
                         'gensen_tyoushu_hyou' => $this->writeGensenHyouPreview($pdf, $target['staff'], $nenTyo, $targetYear),
                     };
                 }
@@ -1001,6 +1010,7 @@ class YearEndAdjustmentV2Controller extends Controller
         $nenTyo = $this->nenTyoDetail($application, $staffId, $targetYear);
 
         $previewDir = storage_path("app/year_end/previews/{$targetYear}/{$staffId}");
+        $staff['tax_amount'] = $nenTyo['tax_amount'] ?? null;
         if (!is_dir($previewDir)) {
             mkdir($previewDir, 0775, true);
         }
@@ -1009,7 +1019,7 @@ class YearEndAdjustmentV2Controller extends Controller
         $this->copyPdfTemplateToPreview(
             $templatePath,
             $outputPath,
-            function (Fpdi $pdf, int $pageNo) use ($templateKey, $staffId, $targetYear, $staff, $nenTyo): void {
+            function (Fpdi $pdf, int $pageNo) use ($templateKey, $templatePath, $staffId, $targetYear, $staff, $nenTyo): void {
                 if ($pageNo !== 1) {
                     return;
                 }
@@ -1018,18 +1028,19 @@ class YearEndAdjustmentV2Controller extends Controller
                 // ディスパッチャは廃止。各帳票で座標を個別に合わせる以上、共通化する意味が
                 // なく、かえって「どこでヘッダーを書いているか」を辿りにくくしていたため）。
                 if ($templateKey === 'gensen_tyoushu_bo') {
-                    $this->writeGensenBoPreview($pdf, $staffId, $targetYear, $staff, $nenTyo);
+                    $this->writeGensenBoPreview($pdf, $staffId, $targetYear, $staff, $nenTyo, (int) basename(dirname($templatePath)));
                 }
                 if ($templateKey === 'gensen_tyoushu_hyou') {
                     $this->writeGensenHyouPreview($pdf, $staff, $nenTyo, $targetYear);
                 }
                 if ($templateKey === 'kiso_koujyo_shinkoku') {
-                    $this->writeKisoPreview($pdf, $nenTyo, $staffId, $targetYear, $staff);
+                    $this->writeKisoPreview($pdf, $nenTyo, $staffId, $targetYear, $staff, (int) basename(dirname($templatePath)));
                 }
                 if ($templateKey === 'fuyo_koujyo_shinkoku') {
-                    $this->writeFuyoPreview($pdf, $staffId, $targetYear, $staff);
+                    $this->writeFuyoPreview($pdf, $staffId, $targetYear, $staff, (int) basename(dirname($templatePath)), $nenTyo);
                 }
-            }
+            },
+            $templateKey === 'gensen_tyoushu_bo' ? 1 : null
         );
 
         // hokenPreview()と同じ理由でキャッシュを無効化する（座標調整時にブラウザが古いPDFを使い回すのを防ぐ）。
@@ -1041,7 +1052,7 @@ class YearEndAdjustmentV2Controller extends Controller
         ]);
     }
 
-    private function copyPdfTemplateToPreview(string $templatePath, string $outputPath, ?callable $writer = null): void
+    private function copyPdfTemplateToPreview(string $templatePath, string $outputPath, ?callable $writer = null, ?int $maxPages = null): void
     {
         $pdf = new Fpdi('P', 'mm');
         $pdf->setPrintHeader(false);
@@ -1049,6 +1060,7 @@ class YearEndAdjustmentV2Controller extends Controller
         $pdf->SetMargins(0, 0, 0);
         $pdf->SetAutoPageBreak(false, 0);
         $pageCount = $pdf->setSourceFile($templatePath);
+        if ($maxPages !== null) $pageCount = min($pageCount, $maxPages);
 
         for ($pageNo = 1; $pageNo <= $pageCount; $pageNo++) {
             $templateId = $pdf->importPage($pageNo);
@@ -1078,7 +1090,7 @@ class YearEndAdjustmentV2Controller extends Controller
         }
         $birthday = $this->formatPdfJapaneseDate($staff['birthday'] ?? null);
         $myNumber = trim((string) ($staff['my_number'] ?? ''));
-        $companyName = trim((string) ($staff['company_name'] ?? $staff['company'] ?? ''));
+        $companyName = trim((string) ($staff['company_name'] ?? ''));
         $companyNumber = trim((string) ($staff['corporate_number'] ?? ''));
         $companyAddress = trim((string) ($staff['company_address'] ?? ''));
         $headHouse = trim((string) ($staff['head_house'] ?? ''));
@@ -1114,7 +1126,7 @@ class YearEndAdjustmentV2Controller extends Controller
             $this->writePdfTextSized($pdf, 148, 31, substr($postNum, 0, 3), 7, 6);
             $this->writePdfTextSized($pdf, 160, 31, substr($postNum, 3), 7, 8);
         }
-        $this->writePdfWrappedTextSized($pdf, 142, 35, $address, 58, 4.0, 2, 7);
+        $this->writePdfTextInBox($pdf, 142, 35, 60, 5.0, $address, 7);
 
         // 本人欄：配偶者の有無
         $circle = '〇';
@@ -1129,7 +1141,7 @@ class YearEndAdjustmentV2Controller extends Controller
             $this->writePdfTextSized($pdf, 253.0, 35.0, $circle, 11, 4);
         }
     }
-    private function writeFuyoPreview(Fpdi $pdf, string $staffId, int $targetYear, array $staff): void
+    private function writeFuyoPreview(Fpdi $pdf, string $staffId, int $targetYear, array $staff, int $templateYear = 2025, array $nenTyo = []): void
     {
         // 会社・本人欄はこの帳票専用のwriteFuyoHeader()で書く（中継ぎディスパッチャ廃止、
         // writeKisoPreview()と同じ理由）。
@@ -1147,7 +1159,9 @@ class YearEndAdjustmentV2Controller extends Controller
 
             $spouseRelationships = ['夫', '妻', '配偶者'];
             if (in_array($relationship, $spouseRelationships, true)) {
-                $spouseRows[] = $row;
+                if ($this->calculationService->isWithholdingSpouse($row, $nenTyo, $targetYear)) {
+                    $spouseRows[] = $row;
+                }
                 continue;
             }
 
@@ -1172,7 +1186,7 @@ class YearEndAdjustmentV2Controller extends Controller
 
         // B欄：控除対象扶養親族（16歳以上）
         foreach (array_slice($dependentRows, 0, 4) as $index => $row) {
-            $this->writeFuyoPersonRow($pdf, $row, 'dependent', $index);
+            $this->writeFuyoPersonRow($pdf, $row, 'dependent', $index, $targetYear, $templateYear);
         }
 
         // 16歳未満の扶養親族欄
@@ -1184,7 +1198,7 @@ class YearEndAdjustmentV2Controller extends Controller
         $this->writeFuyoDisabilitySection($pdf, $rows);
     }
 
-    private function writeFuyoPersonRow(Fpdi $pdf, array $row, string $section, int $index): void
+    private function writeFuyoPersonRow(Fpdi $pdf, array $row, string $section, int $index, int $targetYear = 2025, int $templateYear = 2025): void
     {
         $name = (string) ($row['fuyo_name'] ?? '');
         $furi = (string) ($row['fuyo_name_furi'] ?? '');
@@ -1235,6 +1249,14 @@ class YearEndAdjustmentV2Controller extends Controller
 
         // B欄：控除対象扶養親族（16歳以上）
         $rowOffset = $index * 14.1;
+        $residencePosition = $this->fuyoElderlyResidenceCheck($row, $targetYear);
+        if ($residencePosition !== null) {
+            $this->drawPdfCheckMark($pdf, 127.9, $residencePosition + $rowOffset);
+        }
+        if ($this->calculationService->isSpecifiedDependent((object) $row, $targetYear)) {
+            // 令和8年様式は「特定親族」が追加され、特定扶養親族の枠が下へ移動。
+            $this->drawPdfCheckMark($pdf, 127.95, ($templateYear >= 2026 ? 82.36 : 80.95) + $rowOffset);
+        }
         $this->writePdfTrackedTextSized($pdf, 40.0, 70.5 + $rowOffset, $furi, 7, 1.4, 24);
         $this->writePdfTextSized($pdf, 42.0, 78.0 + $rowOffset, $name, 8, 24);
         $this->writePdfDigitsSized($pdf, 72.0, 74.0 + $rowOffset, (string) ($row['fuyo_my_number'] ?? ''), 4.45, 8);
@@ -1247,6 +1269,23 @@ class YearEndAdjustmentV2Controller extends Controller
         $this->writePdfTextRightSized($pdf, 160.0, 76.0 + $rowOffset, $income, 7, 16);
 
         $this->writePdfWrappedTextSized($pdf, 203.0, 73.0 + $rowOffset, $address, 28, 3.7, 2, 7);
+    }
+
+    /** 老人扶養親族の「同居老親等／その他」。不明な登録値を別居と推定しない。 */
+    private function fuyoElderlyResidenceCheck(array $row, int $targetYear): ?float
+    {
+        $residence = trim((string) ($row['kyojyu'] ?? ''));
+        if (!in_array($residence, ['同居', '別居'], true)) return null;
+        $birthday = str_replace('/', '-', substr(trim((string) ($row['fuyo_birthday'] ?? '')), 0, 10));
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $birthday, $parts)
+            || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])
+            || $birthday > sprintf('%04d-01-01', $targetYear - 69)) return null;
+        $relationship = trim((string) ($row['fuyo_relationship'] ?? ''));
+        if ($relationship === '' || in_array($relationship, ['夫', '妻', '配偶者'], true)) return null;
+        $ascendants = ['父', '母', '祖父', '祖母', '曾祖父', '曾祖母', '曽祖父', '曽祖母', '義父', '義母',
+            '夫の父', '夫の母', '妻の父', '妻の母', '配偶者の父', '配偶者の母',
+            '夫の祖父', '夫の祖母', '妻の祖父', '妻の祖母', '配偶者の祖父', '配偶者の祖母'];
+        return $residence === '同居' && in_array($relationship, $ascendants, true) ? 72.4 : 75.3;
     }
     private function writeFuyoDisabilitySection(Fpdi $pdf, array $rows): void
     {
@@ -1326,7 +1365,7 @@ class YearEndAdjustmentV2Controller extends Controller
         $staffName = trim((string) ($staff['staff_name'] ?? ''));
         $staffFuri = trim((string) ($staff['staff_name_furi'] ?? ''));
         $address = trim((string) ($staff['address'] ?? ''));
-        $companyName = trim((string) ($staff['company_name'] ?? $staff['company'] ?? ''));
+        $companyName = trim((string) ($staff['company_name'] ?? ''));
         $companyNumber = trim((string) ($staff['corporate_number'] ?? ''));
         $companyAddress = trim((string) ($staff['company_address'] ?? ''));
 
@@ -1341,7 +1380,7 @@ class YearEndAdjustmentV2Controller extends Controller
         // あなた（本人）欄
         $this->writePdfTrackedTextSized($pdf, 147, 14, $staffFuri, 7, 1.2, 20);
         $this->writePdfTextSized($pdf, 147, 20, $staffName, 11, 36);
-        $this->writePdfWrappedTextSized($pdf, 147, 28, $address, 55, 3.5, 2, 8);
+        $this->writePdfTextInBox($pdf, 147, 28, 82, 4.7, $address, 8);
 
         // if ($yearEnd !== '') {
         //     $this->writePdfText($pdf, 122, 19, $yearEnd, 18);
@@ -1360,7 +1399,7 @@ class YearEndAdjustmentV2Controller extends Controller
      * 以下のうち ✔確認済み は実測グリッドで枠内着地を確認したもの、要確認 は
      * パネル間の重なりは解消したが、枠の中心までは実測できていないもの（実帳票で最終確認推奨）。
      */
-    private function writeKisoPreview(Fpdi $pdf, array $nenTyo, string $staffId, int $targetYear, array $staff): void
+    private function writeKisoPreview(Fpdi $pdf, array $nenTyo, string $staffId, int $targetYear, array $staff, int $templateYear = 2025): void
     {
         // 会社・本人欄はこの帳票専用のwriteKisoHeader()で書く（以前は全帳票共通の
         // ディスパッチャ経由で呼ばれていたが、実質どの帳票も専用関数に丸投げするだけの
@@ -1372,10 +1411,13 @@ class YearEndAdjustmentV2Controller extends Controller
         $pdf->SetTextColor(255, 0, 0);
         $pdf->SetFont('kozminproregular', '', 8);
 
+        $familyRows = $this->fuyoRows($staffId, $targetYear);
+        $adjustedIncome = isset($nenTyo['shotoku_deduction']) ? $this->pdfNumber(max(0, $this->money($nenTyo['shotoku_deduction']) - $this->money($nenTyo['tyosei_koujyo'] ?? 0))) : '';
+
         // 基礎控除申告書（左パネル）。各行フォントサイズを個別に指定できるようwritePdfTextRightSizedを使う。
         $this->writePdfTextRightSized($pdf, 70, 52, (string) ($nenTyo['bonus_kyuyo_sum'] ?? ''), 8, 22); // ✔確認済み：(1)給与所得 の 収入金額
-        $this->writePdfTextRightSized($pdf, 100, 52, (string) ($nenTyo['shotoku_deduction'] ?? ''), 8, 22); // 要確認：(1)給与所得 の 所得金額
-        $this->writePdfTextRightSized($pdf, 100, 70, (string) ($nenTyo['shotoku_deduction'] ?? ''), 8, 22); // 要確認：あなたの本年中の合計所得金額の見積額
+        $this->writePdfTextRightSized($pdf, 100, 52, $adjustedIncome, 8, 22); // (1)給与所得（所得金額調整控除後）
+        $this->writePdfTextRightSized($pdf, 100, 70, $adjustedIncome, 8, 22); // 合計所得金額の見積額
         $this->writePdfTextRightSized($pdf, 98, 86, $this->kisoBunruiDisplaySymbol((string) ($nenTyo['kiso_bunrui'] ?? ''), $targetYear), 9, 22); // ✔確認済み：区分Ⅰ「（左のA〜Cを記載）」枠
         $this->writePdfTextRightSized($pdf, 103, 104, (string) ($nenTyo['kiso_koujyo'] ?? ''), 8, 22); // 要確認：基礎控除の額
 
@@ -1383,18 +1425,12 @@ class YearEndAdjustmentV2Controller extends Controller
         // どちらもhaigu_shotoku（本人申告値）を使う。実運用では配偶者に他の所得があっても
         // 合算した金額をhaigu_shotokuへ直接手入力しているため、給与所得の所得金額欄と
         // 合計所得金額の見積額欄は同じ値でよい（2026年8月、ユーザー確認済み）。
-        $this->writePdfTextRightSized($pdf, 190, 75, (string) ($nenTyo['haigu_shotoku'] ?? ''), 8, 22); // ✔確認済み：配偶者の(1)給与所得 の 所得金額
-        $this->writePdfTextRightSized($pdf, 190, 90, (string) ($nenTyo['haigu_shotoku'] ?? ''), 8, 22); // ✔確認済み：配偶者の本年中の合計所得金額の見積額
-        $this->writePdfTextRightSized($pdf, 272.5, 87, $this->haiguBunruiDisplaySymbol((string) ($nenTyo['haigu_bunrui'] ?? ''), $targetYear), 8, 22); // ✔確認済み：区分Ⅱ「①②③を記載」枠
-        $this->writePdfTextRightSized($pdf, 265, 105, (string) ($nenTyo['haigu_deduction'] ?? ''), 8, 22); // ✔確認済み：配偶者控除の額
-        $this->writePdfTextRightSized($pdf, 265, 116, (string) ($nenTyo['haigu_toku_deduction'] ?? ''), 8, 22); // ✔確認済み：配偶者特別控除の額
 
         // 所得金額調整控除申告書（下部）。ここは金額欄ではなく、適用の条件となった扶養家族の
         // 氏名・フリガナ・生年月日・マイナンバー・住所・所得金額を記載する欄。
         // 要確認：tyosei_koujyo_select（"扶養親族が23歳未満"等の長い説明文）を、幅22mmの
         // 小さい枠にそのまま流し込んでいたのが直近の「データ相違」の原因だったため削除。
-        // 本来ここは適用理由（本人が特別障害者／同一生計配偶者が特別障害者／扶養親族が23歳未満）
-        // のチェックマーク欄のはずだが、実物のどの位置にどの記号を書くか未確認のため保留。
+        // 適用理由は末尾で、保存された選択肢に対応するチェック枠へ転記する。
         // $this->writePdfTextRightSized($pdf, 184, 184, (string) ($nenTyo['tyosei_koujyo'] ?? ''), 8, 22); // ✔確認済み：所得金額調整控除額
 
         // 要確認：適用の条件となった家族の特定。実データで確認できた区分は「扶養親族が23歳未満」の
@@ -1403,7 +1439,7 @@ class YearEndAdjustmentV2Controller extends Controller
         // 対象者の特定ロジックを追加していない。
         $adjustmentTargetRow = null;
         if (trim((string) ($nenTyo['tyosei_koujyo_select'] ?? '')) === '扶養親族が23歳未満') {
-            foreach ($this->fuyoRows($staffId, $targetYear) as $row) {
+            foreach ($familyRows as $row) {
                 $relationship = trim((string) ($row['fuyo_relationship'] ?? ''));
                 if (in_array($relationship, ['夫', '妻', '配偶者'], true)) {
                     continue;
@@ -1433,19 +1469,27 @@ class YearEndAdjustmentV2Controller extends Controller
         }
 
         // 要確認：配偶者控除等申告書（右パネル）に配偶者の氏名・フリガナ・個人番号・生年月日が
-        // 一切書かれていなかった（金額欄だけ実装されていた）ため追加。mx_fuyoの続柄が
-        // 夫/妻/配偶者の行を、扶養控除申告書(writeFuyoPreview)の配偶者判定と同じ条件で取得する。
+        // 控除対象として登録された配偶者だけ印字する。まる扶A欄の源泉控除対象とは要件が異なる。
         // 座標は仮置きなので実帳票を見ながら調整してください。
         $spouseRow = null;
-        foreach ($this->fuyoRows($staffId, $targetYear) as $row) {
-            if (in_array(trim((string) ($row['fuyo_relationship'] ?? '')), ['夫', '妻', '配偶者'], true)) {
+        foreach ($familyRows as $row) {
+            if ((int) ($row['deduction_target'] ?? 0) === 1
+                && in_array(trim((string) ($row['fuyo_relationship'] ?? '')), ['夫', '妻', '配偶者'], true)) {
                 $spouseRow = $row;
                 break;
             }
         }
 
         if ($spouseRow !== null) {
-            $this->writePdfTrackedTextSized($pdf, 128.0, 53.0, (string) ($spouseRow['fuyo_name_furi'] ?? ''), 7, 1.2, 20);
+            // 配偶者がいない場合は、計算時の初期値（①・0）も印字しない。
+            $this->writePdfTextRightSized($pdf, 190, 75, (string) ($nenTyo['haigu_shotoku'] ?? ''), 8, 22);
+            $this->writePdfTextRightSized($pdf, 190, 90, (string) ($nenTyo['haigu_shotoku'] ?? ''), 8, 22);
+            $this->writePdfTextRightSized($pdf, 272.5, 87, app(\App\Services\Admin\V2\YearEndAdjustment\YearEndKisoCheckService::class)->spouseCategorySymbol($nenTyo, $spouseRow, $targetYear), 8, 22);
+            $this->writePdfTextRightSized($pdf, 265, 105, (string) ($nenTyo['haigu_deduction'] ?? ''), 8, 22);
+            $this->writePdfTextRightSized($pdf, 265, 116, (string) ($nenTyo['haigu_toku_deduction'] ?? ''), 8, 22);
+            // 印字時だけ半角カナに統一し、既存の半角向け文字間隔を維持する。保存値は変えない。
+            $spouseFuri = mb_convert_kana((string) ($spouseRow['fuyo_name_furi'] ?? ''), 'k', 'UTF-8');
+            $this->writePdfTrackedTextSized($pdf, 128.0, 53.0, $spouseFuri, 7, 1.2, 20);
             $this->writePdfTextSized($pdf, 128.0, 58.0, (string) ($spouseRow['fuyo_name'] ?? ''), 10, 24);
             $this->writePdfDigitsSized($pdf, 163.0, 48.0, (string) ($spouseRow['fuyo_my_number'] ?? ''), 4.3, 10);
 
@@ -1456,6 +1500,21 @@ class YearEndAdjustmentV2Controller extends Controller
             $this->fillPdfRect($pdf, 216.0, 47.5, 58.0, 5.0, [255, 240, 120]);
             $this->writePdfTextSized($pdf, 220.0, 48.0, $this->formatPdfJapaneseDate($spouseRow['fuyo_birthday'] ?? null), 8, 20);
         }
+
+        $marks = app(\App\Services\Admin\V2\YearEndAdjustment\YearEndKisoCheckService::class)->marks($nenTyo, $spouseRow, $targetYear, $templateYear);
+        foreach ($marks as $mark) {
+            $this->drawPdfCheckMark($pdf, $mark['x'], $mark['y']);
+        }
+    }
+
+    private function drawPdfCheckMark(Fpdi $pdf, float $x, float $y): void
+    {
+        // 字体依存の記号を使わず、2本の線で約1.4mmのチェックを描く。
+        $pdf->SetDrawColor(255, 0, 0);
+        $pdf->SetLineWidth(0.22);
+        $pdf->Line($x - 0.65, $y, $x - 0.15, $y + 0.55);
+        $pdf->Line($x - 0.15, $y + 0.55, $x + 0.75, $y - 0.65);
+        $pdf->SetLineWidth(0.2);
     }
 
     /**
@@ -1468,21 +1527,6 @@ class YearEndAdjustmentV2Controller extends Controller
     private function kisoBunruiDisplaySymbol(string $label, int $targetYear): string
     {
         return $this->calculationService->kisoBunruiSymbolForLabel($label, $targetYear);
-    }
-
-    /**
-     * 配偶者控除等申告書「区分Ⅱ」用。mx_nen_tyo.haigu_bunruiに保存されている説明文
-     * （区分Ⅰと全く同じ境界の細かい所得区分）を、①②③の記号に変換する。
-     * 保存値はそのまま変えない（kisoBunruiDisplaySymbol()と同じ理由）。
-     */
-    private function haiguBunruiDisplaySymbol(string $label, int $targetYear): string
-    {
-        return match ($this->calculationService->kisoBunruiSymbolForLabel($label, $targetYear)) {
-            'A' => '①',
-            'B' => '②',
-            'C' => '③',
-            default => '',
-        };
     }
 
     // ==========================================================================
@@ -1520,8 +1564,8 @@ class YearEndAdjustmentV2Controller extends Controller
 
         $staffName = trim((string) ($staff['staff_name'] ?? ''));
         $staffFuri = trim((string) ($staff['staff_name_furi'] ?? ''));
-        $address = trim((string) ($staff['address'] ?? $staff['staff_address'] ?? $staff['add'] ?? ''));
-        $companyName = trim((string) ($staff['company_name'] ?? $staff['company'] ?? ''));
+        $address = trim((string) ($staff['address'] ?? ''));
+        $companyName = trim((string) ($staff['company_name'] ?? ''));
         $companyAddress = trim((string) ($staff['company_address'] ?? ''));
         $companyTel = trim((string) ($staff['company_tel'] ?? ''));
 
@@ -1560,7 +1604,7 @@ class YearEndAdjustmentV2Controller extends Controller
         $this->writePdfTextRightSized($pdf, 57, 38, (string) ($nenTyo['bonus_kyuyo_sum'] ?? ''), 8, 16);
 
         $this->fillPdfRect($pdf, 68, 36.2, 20, 6.8, [255, 255, 0]);
-        $this->writePdfTextRightSized($pdf, 85, 38, (string) ($nenTyo['shotoku_deduction'] ?? ''), 8, 16);
+        $this->writePdfTextRightSized($pdf, 85, 38, isset($nenTyo['shotoku_deduction']) ? $this->pdfNumber(max(0, $this->money($nenTyo['shotoku_deduction']) - $this->money($nenTyo['tyosei_koujyo'] ?? 0))) : '', 8, 16);
 
         $this->fillPdfRect($pdf, 95, 36.2, 20, 6.8, [255, 255, 0]);
         $this->writePdfTextRightSized($pdf, 112, 38, (string) ($nenTyo['shotoku_deduction_sum'] ?? ''), 8, 16);
@@ -1653,12 +1697,12 @@ class YearEndAdjustmentV2Controller extends Controller
         $gensenDependentRows = [];
         $gensenUnder16Rows = [];
         foreach ($this->fuyoRows($staffIdForFuyo, $targetYear) as $fuyoRow) {
+            if (((string) ($fuyoRow['deduction_target'] ?? '')) !== '1') {
+                continue;
+            }
             $relationship = trim((string) ($fuyoRow['fuyo_relationship'] ?? ''));
             if (in_array($relationship, ['夫', '妻', '配偶者'], true)) {
                 $gensenSpouseRows[] = $fuyoRow;
-                continue;
-            }
-            if (((string) ($fuyoRow['deduction_target'] ?? '')) !== '1') {
                 continue;
             }
             if ($this->calculationService->ageAtYearEnd($fuyoRow['fuyo_birthday'] ?? null, $targetYear) < 16) {
@@ -1669,7 +1713,8 @@ class YearEndAdjustmentV2Controller extends Controller
         }
 
         foreach (array_slice($gensenSpouseRows, 0, 1) as $row) {
-            $this->writePdfTrackedTextSized($pdf, 30.0, 109.0, (string) ($row['fuyo_name_furi'] ?? ''), 6, 1.2, 20);
+            $spouseFuri = mb_convert_kana((string) ($row['fuyo_name_furi'] ?? ''), 'k', 'UTF-8');
+            $this->writePdfTrackedTextSized($pdf, 30.0, 109.0, $spouseFuri, 6, 1.2, 20);
             $this->writePdfTextSized($pdf, 30.0, 112.0, (string) ($row['fuyo_name'] ?? ''), 8, 24);
         }
         foreach (array_slice($gensenDependentRows, 0, 4) as $index => $row) {
@@ -1703,8 +1748,8 @@ class YearEndAdjustmentV2Controller extends Controller
                     $this->writePdfTextRightSized($pdf, 98, 180, $nyuParts['month'], 7, 8);
                     $this->writePdfTextRightSized($pdf, 104, 180, $nyuParts['day'], 7, 8);
                 }
-            } catch (\Throwable) {
-                // 不正な日付は書かない
+            } catch (\Throwable $e) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['date'=>'入退社日が不正です。保存内容を確認してください。']);
             }
         }
         $taiDate = trim((string) ($staff['tai_date'] ?? ''));
@@ -1718,8 +1763,8 @@ class YearEndAdjustmentV2Controller extends Controller
                     $this->writePdfTextRightSized($pdf, 98, 183, $taiParts['month'], 7, 8);
                     $this->writePdfTextRightSized($pdf, 104, 183, $taiParts['day'], 7, 8);
                 }
-            } catch (\Throwable) {
-                // 不正な日付は書かない
+            } catch (\Throwable $e) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['date'=>'入退社日が不正です。保存内容を確認してください。']);
             }
         }
 
@@ -1826,18 +1871,27 @@ class YearEndAdjustmentV2Controller extends Controller
             $this->writePdfTextSized($pdf, 108, 7, substr($postNum, 0, 3), 7, 6);
             $this->writePdfTextSized($pdf, 120, 7, substr($postNum, 3), 7, 8);
         }
-        $this->writePdfWrappedTextSized($pdf, 108, 12, $address, 55, 3.5, 2, 8);
+        $this->writePdfTextInBox($pdf, 108, 12, 78, 4.5, $address, 8);
     }
 
-    private function writeGensenBoPreview(Fpdi $pdf, string $staffId, int $targetYear, array $staff, array $nenTyo): void
+    private function writeGensenBoPreview(Fpdi $pdf, string $staffId, int $targetYear, array $staff, array $nenTyo, int $templateYear = 2025): void
     {
+        if ($templateYear >= 2026) {
+            $companyName = trim((string) ($staff['company_name'] ?? ''));
+            $staff['pdf_birthday'] = $this->formatPdfJapaneseDate($staff['birthday'] ?? null);
+            app(\App\Services\Admin\V2\YearEndAdjustment\YearEndGensenBo2026PdfService::class)->draw(
+                $pdf, $staffId, $targetYear, $staff, $nenTyo,
+                $this->yearEndPayrollLedgerRows($staffId, $targetYear, $companyName), $this->fuyoRows($staffId, $targetYear)
+            );
+            return;
+        }
         // 色は帳票全体で1箇所（ここ）だけで決める。確定後にこの数値を黒等へ変えれば全体に反映される。
         $pdf->SetTextColor(255, 0, 0);
         $pdf->SetFont('kozminproregular', '', 7);
 
         $this->writeGensenBoHeader($pdf, $staffId, $staff);
 
-        $companyName = trim((string) ($staff['company_name'] ?? $staff['company'] ?? ''));
+        $companyName = trim((string) ($staff['company_name'] ?? ''));
         $payrollRows = $this->yearEndPayrollLedgerRows($staffId, $targetYear, $companyName);
         $salaryRows = array_values(array_filter($payrollRows, static fn(array $row): bool => !$row['is_bonus']));
         $bonusRows = array_values(array_filter($payrollRows, static fn(array $row): bool => $row['is_bonus']));
@@ -1902,15 +1956,22 @@ class YearEndAdjustmentV2Controller extends Controller
         // 要確認：帳票の指示通り、印字済みの「有」「無」のどちらかを〇で囲む（楕円ではなく真円、
         // drawPdfCircleMark）。座標は仮置き（三項演算子の1つ目=「有」の位置、2つ目=「無」の位置。
         // 同じY上に並んでいる前提）。3つとも同じ形（判定→bool変数→drawPdfCircleMark）に揃える。
-        // ・申告の有無：甲欄なら有（tax_amountで判定、上の甲乙判定と同じ考え方）
-        $shinkokuAri = $taxAmount === '甲欄';
-        $this->drawPdfCircleMark($pdf, $shinkokuAri ? 171.0 : 80.0, 52.0, 1.4);
-        // ・控除対象配偶者の有無：配偶者控除（配偶者特別控除は含まない）があれば有
-        $haiguKoujoAri = $this->money($nenTyo['haigu_deduction'] ?? 0) > 0;
-        $this->drawPdfCircleMark($pdf, $haiguKoujoAri ? 180.0 : 189.0, 52.0, 1.3);
+        // ・申告の有無：まる扶の提出有無を直接参照。税額表の未設定と未提出を混同しない。
+        if (in_array((string)($nenTyo['fuyo_deduction_report'] ?? ''), ['0','1'], true)) {
+            $shinkokuAri = (int) $nenTyo['fuyo_deduction_report'] === 1;
+            $this->drawPdfCircleMark($pdf, 171.3, $shinkokuAri ? 51.8 : 56.6, 1.4);
+        }
+        $hasSpouse = collect($this->fuyoRows($staffId, $targetYear))->contains(
+            static fn(array $row): bool => in_array(trim((string) ($row['fuyo_relationship'] ?? '')), ['夫', '妻', '配偶者'], true)
+        );
+        // 年末時点の行。「無」はX=193mm。「有」の位置へ誤って丸を付けない。
+        $haiguKoujoAri = $hasSpouse && $this->money($nenTyo['haigu_deduction'] ?? 0) > 0;
+        $this->drawPdfCircleMark($pdf, $haiguKoujoAri ? 188.9 : 193.0, 51.8, 1.3);
+        // 右端の配偶者の有無は、控除額ではなく配偶者の登録の有無。
+        $this->drawPdfCircleMark($pdf, 288.5, $hasSpouse ? 54.8 : 59.6, 1.3);
         // ・所得控除の有無：所得金額調整控除があれば有
         $shotokuKoujoAri = $this->money($nenTyo['tyosei_koujyo'] ?? 0) > 0;
-        $this->drawPdfCircleMark($pdf, $shotokuKoujoAri ? 280.0 : 275.5, 88.0, 1.5);
+        $this->drawPdfCircleMark($pdf, $shotokuKoujoAri ? 270.8 : 275.7, 88.3, 1.5);
 
         $this->writeGensenBoNenTyoPanel($pdf, $nenTyo);
     }
@@ -1946,29 +2007,18 @@ class YearEndAdjustmentV2Controller extends Controller
 
         // 要確認：控除対象扶養親族の数等（右上）。gensenHyouの同じ欄と同じmx_nen_tyo列を使う。
         // 座標は仮置き。
-        // 「配偶者控除（通常）の有無」。gensenHyouと同じ理由でhaigu_deduction>0で判定
-        // （配偶者特別控除だけの場合はマークしない）。
-        $this->writePdfTextRightSized($pdf, 289, 53, $this->money($nenTyo['haigu_deduction'] ?? 0) > 0 ? '〇' : '', 8, 6); //配偶者控除有無
-        $this->writePdfTextRightSized($pdf, 206.5, 51, (string) ($nenTyo['toku_fu'] ?? ''), 6, 6); //特定扶養
-        $this->writePdfTextRightSized($pdf, 214, 51, (string) ($nenTyo['rou_dou'] ?? ''), 6, 6); //老人同居
-        $this->writePdfTextRightSized($pdf, 222, 51, (string) ($nenTyo['rou_dou_gai'] ?? ''), 6, 6); //老人別居
-        $this->writePdfTextRightSized($pdf, 199, 51, (string) ($nenTyo['fuyo_ta'] ?? ''), 6, 6); //一般扶養
-        // $this->writePdfTextRightSized($pdf, 240, 51, (string) ($nenTyo['dependent_under_16'] ?? ''), 6, 6); //16歳未満（R7の帳票にはなくなってる）
-        $this->writePdfTextRightSized($pdf, 248, 51, (string) ($nenTyo['shougai_dou_toku'] ?? ''), 6, 6); //特別障害同居
-        $this->writePdfTextRightSized($pdf, 240, 51, (string) ($nenTyo['shougai_toku'] ?? ''), 6, 6); //特別障害
-        $this->writePdfTextRightSized($pdf, 231, 51, (string) ($nenTyo['shougai_ta'] ?? ''), 6, 6); //一般障害
+        // 右端の配偶者の有無はwriteGensenBoPreview()で実際の家族行から判定する。
 
         // 要確認：上の人数×単価の控除額（正本はYearEndCalculationService::dependentDeductionRates()）。
         // 万円単位で「63」のように表示する（63万円のつもりで630000とは書かない）。
         // 各人数欄のすぐ下に並べる想定で座標は仮置き。dependent_under_16とhaigu_umuは単価が無いので対象外。
         $dependentRates = $this->calculationService->dependentDeductionRates();
-        $this->writePdfTextRightSized($pdf, 207, 59, $this->pdfManNumber(((int) ($nenTyo['toku_fu'] ?? 0)) * $dependentRates['toku_fu']), 7, 10);
-        $this->writePdfTextRightSized($pdf, 214, 59, $this->pdfManNumber(((int) ($nenTyo['rou_dou'] ?? 0)) * $dependentRates['rou_dou']), 7, 10);
-        $this->writePdfTextRightSized($pdf, 222, 59, $this->pdfManNumber(((int) ($nenTyo['rou_dou_gai'] ?? 0)) * $dependentRates['rou_dou_gai']), 7, 10);
-        $this->writePdfTextRightSized($pdf, 199, 59, $this->pdfManNumber(((int) ($nenTyo['fuyo_ta'] ?? 0)) * $dependentRates['fuyo_ta']), 7, 10);
-        $this->writePdfTextRightSized($pdf, 248, 59, $this->pdfManNumber(((int) ($nenTyo['shougai_dou_toku'] ?? 0)) * $dependentRates['shougai_dou_toku']), 7, 10);
-        $this->writePdfTextRightSized($pdf, 240, 59, $this->pdfManNumber(((int) ($nenTyo['shougai_toku'] ?? 0)) * $dependentRates['shougai_toku']), 7, 10);
-        $this->writePdfTextRightSized($pdf, 231, 59, $this->pdfManNumber(((int) ($nenTyo['shougai_ta'] ?? 0)) * $dependentRates['shougai_ta']), 7, 10);
+        // 人数・控除額は印字済み単価と同じ列の中心へ揃える。
+        foreach (['fuyo_ta'=>198.82, 'toku_fu'=>206.58, 'rou_dou'=>214.35, 'rou_dou_gai'=>222.07,
+            'shougai_ta'=>231.01, 'shougai_toku'=>241.12, 'shougai_dou_toku'=>251.21] as $key=>$centerX) {
+            $this->writePdfTextCenteredSized($pdf, $centerX, 51, (string) ($nenTyo[$key] ?? ''), 6);
+            $this->writePdfTextCenteredSized($pdf, $centerX, 59, $this->pdfManNumber(((int) ($nenTyo[$key] ?? 0)) * $dependentRates[$key]), 7);
+        }
 
         // ✔確認済み：給料・手当等｜賞与等｜計（各行：金額／税額）
         $this->writePdfTextRightSized($pdf, 245, 69, (string) ($nenTyo['kyuyo_teate_sum'] ?? ''), 7, 20); //[1]
@@ -1996,32 +2046,32 @@ class YearEndAdjustmentV2Controller extends Controller
             $pdf,
             245,
             93,
-            $this->pdfNumber($this->money($nenTyo['shotoku_deduction'] ?? 0) - $this->money($nenTyo['tyosei_koujyo'] ?? 0)),
+            isset($nenTyo['shotoku_deduction']) ? $this->pdfNumber($this->money($nenTyo['shotoku_deduction']) - $this->money($nenTyo['tyosei_koujyo'] ?? 0)) : '',
             7,
             20
         ); //[11]
 
         // 要確認：社会保険料等控除額（給与等からの控除分｜申告社会保険料｜申告小規模企業共済等掛金）
         $this->writePdfTextRightSized($pdf, 245, 98, (string) ($nenTyo['kyu_syaho_fee_kou'] ?? ''), 7, 20); //[12]
-        $this->writePdfTextRightSized($pdf, 245, 101, (string) ($nenTyo['shin_syaho_fee_kou'] ?? ''), 7, 20); //[13]
+        $this->writePdfTextRightSized($pdf, 245, 103, (string) ($nenTyo['shin_syaho_fee_kou'] ?? ''), 7, 20); //[13]
         $this->writePdfTextRightSized($pdf, 245, 108, (string) ($nenTyo['shun_kigyou_fee_kou'] ?? ''), 7, 20); //[14]
-        // 要確認：国民年金保険料等の金額。座標は仮置き。
-        $this->writePdfTextRightSized($pdf, 245, 104.5, (string) ($nenTyo['koku_nenkin'] ?? ''), 7, 20);
-        // 要確認：企業共済（kigyou_kyousai。shun_kigyou_fee_kouとは別枠で表示）。座標は仮置き。
-        $this->writePdfTextRightSized($pdf, 270, 108, (string) ($nenTyo['kigyou_kyousai'] ?? ''), 7, 20);
+        // ⑬のうち国民年金：正本の保険料内訳のみ。旧項目へ代用しない。
+        $this->writePdfTextRightSized($pdf, 280, 138.5, $this->pdfNumberOrBlank($nenTyo['koku_nenkin_fee'] ?? 0), 7, 20);
+        // ⑫のうち給与天引きの共済掛金。申告分（⑭のshun_kigyou_fee_kou）と混同しない。
+        $this->writePdfTextRightSized($pdf, 280, 125.5, $this->pdfNumberOrBlank($nenTyo['kigyou_kyousai'] ?? 0), 7, 20);
 
         // 要確認：生命保険料の控除額｜地震保険料の控除額｜配偶者（特別）控除額｜
         // 扶養控除額及び障害者等の控除額の合計額｜基礎控除額｜所得控除額の合計額
         $this->writePdfTextRightSized($pdf, 245, 113, (string) ($nenTyo['seimei_fee_kou'] ?? ''), 7, 20); //[15]
         $this->writePdfTextRightSized($pdf, 245, 118, (string) ($nenTyo['jishun_fee_kou'] ?? ''), 7, 20); //[16]
         // 要確認：旧長期損害保険料（kyu_songai_fee、mx_deduction_shou由来）。座標は仮置き。
-        $this->writePdfTextRightSized($pdf, 270, 118, (string) ($nenTyo['kyu_songai_fee'] ?? ''), 7, 20);
+        $this->writePdfTextRightSized($pdf, 280, 113, $this->pdfNumberOrBlank($nenTyo['kyu_songai_fee'] ?? 0), 7, 20);
         // [17]配偶者控除・配偶者特別控除は同時に両方発生することが無いのでsumして1つの欄に表示する。
         $this->writePdfTextRightSized(
             $pdf,
             245,
             123,
-            $this->pdfNumber($this->money($nenTyo['haigu_deduction'] ?? 0) + $this->money($nenTyo['haigu_toku_deduction'] ?? 0)),
+            isset($nenTyo['haigu_deduction']) || isset($nenTyo['haigu_toku_deduction']) ? $this->pdfNumber($this->money($nenTyo['haigu_deduction'] ?? 0) + $this->money($nenTyo['haigu_toku_deduction'] ?? 0)) : '',
             7,
             20
         ); //[17]
@@ -2029,7 +2079,9 @@ class YearEndAdjustmentV2Controller extends Controller
         // 別途あったが、実運用では配偶者の他の所得も合算した金額をそのままhaigu_shotokuに
         // 手入力しているとのことで、haigu_shotoku_sumは常に未入力（全レコードでゼロ）
         // だったため2026年8月に削除した。
-        $this->writePdfTextRightSized($pdf, 200, 123, (string) ($nenTyo['haigu_shotoku'] ?? ''), 7, 20);
+        $hasSpousalDeduction = $this->money($nenTyo['haigu_deduction'] ?? 0) + $this->money($nenTyo['haigu_toku_deduction'] ?? 0) > 0;
+        $this->writePdfTextRightSized($pdf, 280, 103, $hasSpousalDeduction && isset($nenTyo['haigu_shotoku'])
+            ? $this->pdfNumber($nenTyo['haigu_shotoku']) : '', 7, 20);
         $this->writePdfTextRightSized($pdf, 245, 128, (string) ($nenTyo['deduction_sum'] ?? ''), 7, 20); //[18]控除額合計
         $this->writePdfTextRightSized($pdf, 245, 133, (string) ($nenTyo['kiso_koujyo'] ?? ''), 7, 20); //[19]
         $this->writePdfTextRightSized($pdf, 245, 138, (string) ($nenTyo['shotoku_deduction_sum'] ?? ''), 7, 20); //[20]
@@ -2062,7 +2114,7 @@ class YearEndAdjustmentV2Controller extends Controller
                     'is_bonus' => $isBonus,
                     'month' => $this->pdfDateMonthDayLabel($row->supply_month ?? null),
                     'fuyo_sum' => $this->pdfNumber($row->fuyo_sum ?? 0),
-                    'bonus_amount' => $isBonus ? $this->pdfNumber($row->bonus_amo ?? $row->taxation_sum ?? 0) : '',
+                    'bonus_amount' => $isBonus ? $this->pdfNumber($row->bonus_amo ?? 0) : '',
                     // mx_kyuyo_shou.bonus_tax は列名に反して金額ではなく賞与の源泉税率（小数第3位まで）
                     // が入っている。PayrollV2BonusIncomeTaxCalcService::calcBonusKou()/calcBonusOtsu()
                     // が 'bonus_tax' => round($calc['rate'], 3) で保存している。
@@ -2091,8 +2143,8 @@ class YearEndAdjustmentV2Controller extends Controller
 
         try {
             return (new \DateTimeImmutable((string) $value))->format('Y/m/d');
-        } catch (\Throwable) {
-            return trim((string) $value);
+        } catch (\Throwable $e) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['date' => '日付の形式が不正です。保存内容を確認してください。']);
         }
     }
 
@@ -2108,8 +2160,8 @@ class YearEndAdjustmentV2Controller extends Controller
 
         try {
             $date = new \DateTimeImmutable((string) $value);
-        } catch (\Throwable) {
-            return trim((string) $value);
+        } catch (\Throwable $e) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['date' => '日付の形式が不正です。保存内容を確認してください。']);
         }
 
         return (int) $date->format('n') . '     ' . (int) $date->format('j');
@@ -2219,8 +2271,8 @@ class YearEndAdjustmentV2Controller extends Controller
 
         try {
             $date = new \DateTimeImmutable($raw);
-        } catch (\Throwable) {
-            return $empty;
+        } catch (\Throwable $e) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['date' => '日付の形式が不正です。保存内容を確認してください。']);
         }
 
         $year = (int) $date->format('Y');
@@ -2252,8 +2304,8 @@ class YearEndAdjustmentV2Controller extends Controller
 
         try {
             $date = new \DateTimeImmutable((string) $value);
-        } catch (\Throwable) {
-            return trim((string) $value);
+        } catch (\Throwable $e) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['date' => '日付の形式が不正です。保存内容を確認してください。']);
         }
 
         $year = (int) $date->format('Y');
@@ -2281,8 +2333,8 @@ class YearEndAdjustmentV2Controller extends Controller
 
         try {
             $date = new \DateTimeImmutable((string) $value);
-        } catch (\Throwable) {
-            return trim((string) $value);
+        } catch (\Throwable $e) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['date' => '日付の形式が不正です。保存内容を確認してください。']);
         }
 
         $year = (int) $date->format('Y');
@@ -2332,13 +2384,7 @@ class YearEndAdjustmentV2Controller extends Controller
             $fileUrl = route('admin.work.year_end_adjustments.hoken.certificate_file', ['applicationId' => $applicationId, 'hokenNo' => $hokenNo]);
             $extension = $this->certificateFileService->extension($path);
         } else {
-            // 旧保存方式（public_path直下）の残存ファイル向けフォールバック。
-            // 新規アップロードは必ずlocalディスク（storage/app/private）へ保存される。
-            $relativePath = ltrim(str_replace('\\', '/', $path), '/');
-            $fullPath = public_path($relativePath);
-            abort_unless(is_file($fullPath), 404);
-            $fileUrl = asset($relativePath);
-            $extension = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
+            abort(404, '登録された保存先に証憑がありません。別の保存先へは切り替えません。');
         }
 
         $xmlParsed = null;
@@ -2347,8 +2393,8 @@ class YearEndAdjustmentV2Controller extends Controller
             $xmlContent = $this->certificateFileService->getContents($path);
             try {
                 $xmlParsed = $this->lifeInsuranceCertificateXmlParser->parse($xmlContent);
-            } catch (\RuntimeException) {
-                $xmlParsed = null;
+            } catch (\RuntimeException $e) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['certificate_file'=>'証明書XMLを解析できません。'.$e->getMessage()]);
             }
             if ($xmlParsed !== null) {
                 // 電子署名（XML-DSig）の改ざん検知だけ行う（2026-09-13、ユーザー確認：
@@ -2542,6 +2588,7 @@ class YearEndAdjustmentV2Controller extends Controller
                 'staff_id' => $staffId,
                 'year_end' => sprintf('%04d-12-31', $targetYear),
                 'fuyo_deduction_report' => 1,
+                'tax_amount' => $this->calculationService->requireTaxAmount($row->tax_amount ?? null),
                 'nen_tyo_false' => 0,
                 'edit_lock' => 0,
                 'application_status' => 'draft',
@@ -2859,16 +2906,11 @@ class YearEndAdjustmentV2Controller extends Controller
                 ->with('status', '処理済のため再計算できません。');
         }
 
-        $payload = $this->calculationService->calculateYearEndPayload($nenTyo, $staffId, $targetYear);
-
-        DB::connection('sqlsrv_payroll')
-            ->table('dbo.mx_nen_tyo')
-            ->where('nen_tyo_no', $applicationId)
-            ->update($payload);
+        $completed = app(\App\Services\Admin\V2\YearEndAdjustment\YearEndRecalculationService::class)->recalculate($applicationId);
 
         return redirect()
             ->route('admin.work.year_end_adjustments.show', ['applicationId' => $applicationId])
-            ->with('status', '年末調整を1件再計算しました。');
+            ->with('status', $completed ? '保険料控除を含めて年末調整を1件再計算しました。' : '処理済のため再計算できません。');
     }
 
     /**
@@ -3414,11 +3456,7 @@ class YearEndAdjustmentV2Controller extends Controller
             return;
         }
 
-        // 旧保存方式（public_path直下）の残存ファイル向けフォールバック。
-        $fullPath = public_path(ltrim($path, '/'));
-        if (is_file($fullPath)) {
-            @unlink($fullPath);
-        }
+        throw \Illuminate\Validation\ValidationException::withMessages(['certificate_file'=>'登録された保存先に削除対象の証憑がありません。別の保存先は削除しません。']);
     }
 
     private function storeHokenCertificate(Request $request, int $hokenNo, string $staffId, int $targetYear): array
@@ -3476,8 +3514,8 @@ class YearEndAdjustmentV2Controller extends Controller
 
         try {
             $result = $this->lifeInsuranceCertificateXmlParser->parse($xmlContent);
-        } catch (\RuntimeException) {
-            return;
+        } catch (\RuntimeException $e) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['certificate_file'=>'証明書XMLを解析できません。'.$e->getMessage()]);
         }
 
         $mismatchedYears = collect($result['contracts'])
@@ -3491,10 +3529,7 @@ class YearEndAdjustmentV2Controller extends Controller
             ]);
         }
     }
-    // 変更が無い年度はファイルを複製せず前年分をそのまま使う想定のため、targetYearから
-    // 2025年まで年度を遡って最初に見つかったファイルを使う（2025年固定フォールバックだと、
-    // 2026年に更新したファイルが2027年も変更無しの場合に2025年版まで飛び越えてしまうため
-    // 2026-09-06修正）。
+    // 用紙が毎年改訂されるとは限らないため、対象年以前の最新原本を使う（承認済み仕様）。
     private function yearEndPdfTemplatePath(int $targetYear, string $templateKey): string
     {
         $fileName = $templateKey . '.pdf';
@@ -3505,7 +3540,6 @@ class YearEndAdjustmentV2Controller extends Controller
                 return $path;
             }
         }
-
         abort(404, '年末調整帳票テンプレートが見つかりません。');
     }
     private function fillPdfRect(Fpdi $pdf, float $x, float $y, float $w, float $h, array $rgb): void
@@ -3595,10 +3629,42 @@ class YearEndAdjustmentV2Controller extends Controller
         $pdf->SetFont('kozminproregular', '', 7);
     }
 
+    private function writePdfTextCenteredSized(Fpdi $pdf, float $centerX, float $y, string $text, int|float $fontSize): void
+    {
+        if (trim($text) === '') return;
+        $pdf->SetFont('kozminproregular', '', $fontSize);
+        $pdf->SetXY($centerX - 3.5, $y);
+        $pdf->Cell(7, 0, $text, 0, 0, 'C');
+        $pdf->SetFont('kozminproregular', '', 7);
+    }
+
     private function writePdfDigitsSized(Fpdi $pdf, float $x, float $y, string $text, float $pitch, int|float $fontSize): void
     {
         $pdf->SetFont('kozminproregular', '', $fontSize);
         $this->writePdfDigits($pdf, $x, $y, $text, $pitch);
+        $pdf->SetFont('kozminproregular', '', 7);
+    }
+
+    /** 住所等は文字数で切らず、実寸の幅・高さに合わせて折返しとフォントを調整する。 */
+    private function writePdfTextInBox(Fpdi $pdf, float $x, float $y, float $width, float $height, string $text, float $fontSize): void
+    {
+        if (trim($text) === '') {
+            return;
+        }
+        $padding = $pdf->getCellPaddings();
+        $ratio = $pdf->getCellHeightRatio();
+        $pdf->setCellPaddings(0, 0, 0, 0);
+        $pdf->setCellHeightRatio(1.05);
+        do {
+            $pdf->SetFont('kozminproregular', '', $fontSize);
+            $fits = $pdf->getStringHeight($width, $text, false, true, 0, 0) <= $height;
+            if (!$fits) {
+                $fontSize -= 0.2;
+            }
+        } while (!$fits && $fontSize > 1.0);
+        $pdf->MultiCell($width, $height, $text, 0, 'L', false, 1, $x, $y, true, 0, false, true, $height, 'T', true);
+        $pdf->setCellPaddings($padding['L'], $padding['T'], $padding['R'], $padding['B']);
+        $pdf->setCellHeightRatio($ratio);
         $pdf->SetFont('kozminproregular', '', 7);
     }
 
@@ -3652,7 +3718,7 @@ class YearEndAdjustmentV2Controller extends Controller
     {
         return DB::connection('sqlsrv')
             ->table('dbo.mx_staffs')
-            ->select(['staff_id', 'staff_name', 'tai_date', 'staff_division', 'employment', 'section'])
+            ->select(['staff_id', 'staff_name', 'tai_date', 'staff_division', 'employment', 'section', 'tax_amount'])
             ->where(function ($query): void {
                 $query->whereNull('tai_date')
                     ->orWhere(DB::raw("LTRIM(RTRIM(CAST(tai_date AS nvarchar(50))))"), '=', '')
@@ -3773,17 +3839,12 @@ class YearEndAdjustmentV2Controller extends Controller
     {
         $query = DB::connection('sqlsrv_payroll')->table('dbo.mx_nen_tyo');
         $nenTyoNo = (int) ($application->nen_tyo_no ?? 0);
-        if ($nenTyoNo > 0) {
-            $query->where('nen_tyo_no', $nenTyoNo);
-        } else {
-            $query->where('staff_id', $staffId)->whereYear('year_end', $targetYear);
-        }
+        abort_unless($nenTyoNo > 0, 422, '年調レコードIDがありません。別条件での代替検索は行いません。');
+        $query->where('nen_tyo_no', $nenTyoNo);
 
         $row = $query->first();
-        $nenTyo = $row ? $this->objectToArray($row) : [];
-        if ($nenTyo === []) {
-            return [];
-        }
+        abort_unless($row, 404, '指定された年調レコードが存在しません。');
+        $nenTyo = $this->objectToArray($row);
 
         // 生命保険料・地震保険料の内訳（新旧生命保険・介護医療・新旧個人年金・地震・旧長期損害の
         // 各申告額）は mx_nen_tyo ではなく mx_deduction_shou（nen_tyo_noで1:1）に保存されている。
@@ -3806,14 +3867,9 @@ class YearEndAdjustmentV2Controller extends Controller
             return [];
         }
 
-        $columns = Schema::connection('sqlsrv_payroll')->getColumnListing('dbo.mx_fuyo');
         $query = DB::connection('sqlsrv_payroll')
             ->table('dbo.mx_fuyo')
-            ->where('staff_id', $staffId);
-
-        if (in_array('registration_date', $columns, true)) {
-            $query->whereYear('registration_date', $targetYear)->orderBy('registration_date');
-        }
+            ->where('staff_id', $staffId)->whereYear('registration_date', $targetYear)->orderBy('registration_date');
 
         return $query->orderBy('fuyo_no')->get()->map(fn($row): array => $this->objectToArray($row))->all();
     }
@@ -4040,9 +4096,8 @@ class YearEndAdjustmentV2Controller extends Controller
     }
 
     /**
-     * application_statusが未設定（新規追加した列のため、既存の年調行では空）の場合、
-     * edit_lockから状態を補う。edit_lock=1（計算確定済み）を「未提出」扱いにしてしまうと
-     * 実際は確定済みのレコードが未提出に見えてしまうため、必ずこちらを経由して判定する。
+     * 保存済みの申請状態と計算ロックから表示状態を判定する。
+     * 申請状態の欠損をロックやマスタから正常な状態へ補完しない。
      */
     /**
      * @param array{tai_date?: string, tax_amount?: string} $staffDetail
@@ -4050,6 +4105,7 @@ class YearEndAdjustmentV2Controller extends Controller
     private function resolveApplicationStatus(object $nenTyo, array $staffDetail = []): string
     {
         $status = trim((string) ($nenTyo->application_status ?? ''));
+        if ($status === '') return ''; // 未設定を別項目から正常な状態へ補完しない。
         if ((int) ($nenTyo->edit_lock ?? 0) === 1 && in_array($status, ['', 'draft', 'submitted', 'confirmed'], true)) {
             return 'finalized';
         }
@@ -4057,11 +4113,8 @@ class YearEndAdjustmentV2Controller extends Controller
             return $status;
         }
 
-        // application_statusが未設定、または「draft」（createTargets()が対象者作成時に
-        // 一律で入れる初期値であり、管理側が何かを意図的に選んだ状態ではない）の場合のみ、
-        // mx_staffsの現在値から自動判定する。draft以外の値（submitted/returned/confirmed/
-        // excluded/retired/otsu等）は管理側が意図的に選んだ状態として常に優先する
-        // （上のreturnで既に確定している）。
+        // 保存状態がdraftの場合に限り、就業情報から退職を、年調保存値から乙欄を判定する。
+        // 明示的に保存された提出済み・確認済み等の状態は上で返している。
         $taiDate = trim((string) ($staffDetail['tai_date'] ?? ''));
         if ($taiDate !== '') {
             $taiTimestamp = strtotime($taiDate);
@@ -4070,7 +4123,7 @@ class YearEndAdjustmentV2Controller extends Controller
             }
         }
 
-        if (trim((string) ($staffDetail['tax_amount'] ?? '')) === '乙欄') {
+        if (trim((string) ($nenTyo->tax_amount ?? '')) === '乙欄') {
             return 'otsu';
         }
 
@@ -4114,8 +4167,8 @@ class YearEndAdjustmentV2Controller extends Controller
 
         try {
             return (new \DateTimeImmutable((string) $value))->format('Y/m/d H:i');
-        } catch (\Throwable) {
-            return (string) $value;
+        } catch (\Throwable $e) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['date'=>'日付の形式が不正です。保存内容を確認してください。']);
         }
     }
 }

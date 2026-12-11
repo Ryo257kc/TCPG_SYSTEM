@@ -206,7 +206,7 @@ return is_numeric($value) ? number_format((float)$value) : trim((string)($row[$k
           </label>
           <label class="detail-field detail-field-compact">
             <span>翌年収入見積</span>
-            <input type="text" name="fuyo_shunyu">
+            <input type="text" name="fuyo_shunyu" value="0">
           </label>
 
           <label class="detail-field detail-field-compact">

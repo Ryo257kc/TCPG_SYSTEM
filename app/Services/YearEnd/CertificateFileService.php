@@ -61,9 +61,7 @@ class CertificateFileService
                     throw ValidationException::withMessages(['certificate_file' => '添付ファイルを保存できませんでした。時間をおいて再度お試しください。']);
                 }
             } else {
-                $fallbackExtension = $mime === 'image/png' ? 'png' : 'jpg';
-                $fileName = $baseName . '.' . $fallbackExtension;
-                $storedPath = $file->storeAs($directory, $fileName, self::DISK);
+                throw ValidationException::withMessages(['certificate_file'=>'画像の圧縮処理に失敗しました。未圧縮で代わりに保存せず、処理を中止しました。サーバーの画像処理環境・ファイルを確認してください。']);
             }
         }
 

@@ -678,7 +678,7 @@
                     ['name' => 'fuyo_address', 'label' => '住所', 'value' => $spouseFuyoRow['fuyo_address'] ?? '', 'maxlength' => 255],
                     ['name' => 'fuyo_shunyu', 'label' => '配偶者の年間収入見込み（給与収入額、源泉徴収票の支払金額。所得ではありません）', 'type' => 'number', 'value' => (int) ($spouseFuyoRow['fuyo_shunyu'] ?? 0)],
                     ['name' => 'next_year_fuyo_shunyu', 'label' => '来年の配偶者の年間収入見込み（変わる予定がある場合のみ入力。空欄なら今年と同じ額で来年分を登録します）', 'type' => 'number', 'value' => ''],
-                    ['name' => 'deduction_target', 'label' => '配偶者控除の対象にする（外すと対象外になります）', 'type' => 'checkbox', 'checked' => (bool) (int) ($spouseFuyoRow['deduction_target'] ?? 1)],
+                    ['name' => 'deduction_target', 'label' => '配偶者控除の対象にする（給与以外の所得を確認できない場合は外し、あなた自身の確定申告で配偶者控除を申告してください）', 'type' => 'checkbox', 'checked' => (bool) (int) ($spouseFuyoRow['deduction_target'] ?? 1)],
                     ],
                     'editable' => $editable,
                     ])
@@ -812,7 +812,7 @@
                             ['name' => 'add[__SLOT__][failure_certificate_file]', 'label' => '障害者手帳の写し（お持ちの場合のみ添付）', 'type' => 'file', 'accept' => 'image/*,.pdf', 'value' => ''],
                             ['name' => 'add[__SLOT__][deduction_target]', 'label' => '控除の対象にする', 'type' => 'checkbox', 'checked' => true],
                             ['name' => 'add[__SLOT__][next_year_deduction_target]', 'label' => ($targetYear + 1) . '年も控除対象にしますか？', 'type' => 'select', 'options' => ['' => '選択してください', '1' => '対象にする', '0' => '対象外'], 'value' => ''],
-                            ['name' => 'add[__SLOT__][next_year_fuyo_shunyu]', 'label' => ($targetYear + 1) . '年の年間収入見込み（円・収入がない場合は0）', 'type' => 'number', 'value' => ''],
+                            ['name' => 'add[__SLOT__][next_year_fuyo_shunyu]', 'label' => ($targetYear + 1) . '年の年間収入見込み（円・収入がない場合は0）', 'type' => 'number', 'value' => 0],
                             ['name' => 'add[__SLOT__][widow]', 'label' => '寡婦・ひとり親に該当', 'type' => 'checkbox', 'checked' => false],
                             ],
                             'editable' => $editable,

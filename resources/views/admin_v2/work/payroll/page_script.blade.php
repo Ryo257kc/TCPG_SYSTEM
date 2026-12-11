@@ -484,6 +484,12 @@
         var value = reportType.value;
         if (!value) return;
 
+        if (value === 'personal-sales-ranking') {
+          window.open(@json(route('admin.payroll.personal-sales-ranking')), '_blank', 'noopener');
+          reportType.value = '';
+          return;
+        }
+
         var baseUrl = value === 'transfer-list'
           ? transferListUrl
           : (value === 'wage-ledger'

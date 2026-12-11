@@ -17,6 +17,7 @@ Route::get('/bonus/company-burden-print', [PayrollV2Controller::class, 'bonusCom
 Route::get('/payroll/company-burden-csv', [PayrollV2Controller::class, 'companyBurdenCsv'])->name('admin.payroll.company-burden-csv');
 Route::get('/bonus/company-burden-csv', [PayrollV2Controller::class, 'bonusCompanyBurdenCsv'])->name('admin.bonus.company-burden-csv');
 Route::get('/payroll/home-visit-sales-print', [PayrollV2Controller::class, 'homeVisitSalesPrint'])->name('admin.payroll.home-visit-sales-print');
+Route::get('/payroll/personal-sales-ranking', [PayrollV2Controller::class, 'personalSalesRanking'])->name('admin.payroll.personal-sales-ranking');
 Route::get('/payroll/outsource-menu-sales-print', [PayrollV2Controller::class, 'outsourceMenuSalesPrint'])->name('admin.payroll.outsource-menu-sales-print');
 Route::get('/payroll/home-visit-sales-detail-print', [PayrollV2Controller::class, 'homeVisitSalesDetailPrint'])->name('admin.payroll.home-visit-sales-detail-print');
 Route::get('/bonus/transfer-list', [PayrollV2Controller::class, 'bonusTransferList'])->name('admin.bonus.transfer-list');

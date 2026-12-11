@@ -18,6 +18,14 @@ class YearEndCalculationService
     /** @return array<string, mixed> */
     public function calculateYearEndPayload(object $nenTyo, string $staffId, int $targetYear): array
     {
+        $taxAmount = $this->requireTaxAmount($nenTyo->tax_amount ?? null);
+        if (!isset($nenTyo->fuyo_deduction_report) || !in_array((string)$nenTyo->fuyo_deduction_report,['0','1'],true)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['fuyo_deduction_report'=>'扶養控除申告の提出有無が未設定です。年調計算できません。']);
+        }
+        $fuyoReport = (int) $nenTyo->fuyo_deduction_report === 1;
+        if (!in_array($targetYear, [2025,2026,2027], true)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['target_year'=>'この年度の年調計算は未検証です。別年度の計算式で代用できません。']);
+        }
         $payroll = $this->yearEndPayrollTotals($staffId, $targetYear);
         $dependents = $this->yearEndDependentTotals($staffId, $targetYear);
         $retired = $this->isYearEndRetired($staffId);
@@ -36,13 +44,24 @@ class YearEndCalculationService
         $kyuSyahoFeeKou = $payroll['syaho_sum'] + $zenSyaho;
 
         $shotokuDeduction = $this->salaryIncomeAfterDeduction($bonusKyuyoSum, $targetYear);
+        // Access保存値を使う過去年分は維持し、令和8年分以降の明示的な再計算で算出する。
+        $adjustment = ['amount' => $this->money($nenTyo->tyosei_koujyo ?? 0), 'reason' => $nenTyo->tyosei_koujyo_select ?? null];
+        if ($targetYear >= 2026) {
+            $family = $bonusKyuyoSum > 8500000
+                ? DB::connection('sqlsrv_payroll')->table('dbo.mx_fuyo')
+                    ->whereRaw('LTRIM(RTRIM(staff_id)) = ?', [$staffId])->whereYear('registration_date', $targetYear)->get()->all()
+                : [];
+            $adjustment = $this->incomeAdjustment($bonusKyuyoSum, $nenTyo, $family, $targetYear);
+        }
+        $tyoseiKoujyo = $adjustment['amount'];
+        $totalIncome = max(0, $shotokuDeduction - $tyoseiKoujyo);
 
         // 基礎控除は合計所得金額に応じた段階制。年度で表が変わるため targetYear で分岐する
         // basicDeductionAmount() を使う。年調是正（過去年分の再計算）はtargetYearの分岐で
         // その年の表が使われるので別途対応済み。確定済みデータの保護はedit_lock（行単位、
         // 確定済みなら再計算自体させない）で行うため、ここでkiso_koujyoの既存値をフィールド
         // 単位で保護する必要はない（むしろ同期データ等の古い値が残り続ける事故のもとだった）。
-        $kisoKoujyo = $this->basicDeductionAmount($shotokuDeduction, $targetYear);
+        $kisoKoujyo = $this->basicDeductionAmount($totalIncome, $targetYear);
 
         // 配偶者控除・配偶者特別控除：配偶者の合計所得金額(haigu_shotoku、本人が申告した値)と
         // 本人の合計所得金額から、国税庁の金額表で計算する（配偶者控除の額＝haigu_deduction／
@@ -54,9 +73,12 @@ class YearEndCalculationService
         // 正とする。扶養親族と同じ扱いで、控除対象チェックが入っている配偶者だけを計算する。
         $haiguShotoku = $this->money($nenTyo->haigu_shotoku ?? 0);
         if ($dependents['haigu_deduction_target']) {
+            if (!isset($nenTyo->haigu_shotoku) || !is_numeric(str_replace(',','',(string)$nenTyo->haigu_shotoku))) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['haigu_shotoku'=>'控除対象配偶者の所得が未設定です。0円と推定せず、年調計算を中止しました。']);
+            }
             // 配偶者の所得0円（専業主婦・主夫等）は「配偶者控除の対象外」ではなく「配偶者の
             // 合計所得金額が58万円以下」に該当するため、満額の配偶者控除が入る。
-            $spousalDeduction = $this->spousalDeductionAmounts($shotokuDeduction, $haiguShotoku, (bool) $dependents['haigu_elderly'], $targetYear);
+            $spousalDeduction = $this->spousalDeductionAmounts($totalIncome, $haiguShotoku, (bool) $dependents['haigu_elderly'], $targetYear);
         } else {
             $spousalDeduction = ['regular' => 0, 'special' => 0];
         }
@@ -66,13 +88,12 @@ class YearEndCalculationService
         // 基礎控除申告書「区分Ⅰ」（A/B/C）。配偶者控除等申告書の金額表で列を選ぶ
         // spousalDeductionAmounts() の900万/950万/1000万円のしきい値と同じ判定を、
         // 表示用の記号として求めるだけ（計算式はspousalDeductionAmounts()と共通）。
-        $kisoBunrui = $this->kisoBunruiLabel($shotokuDeduction, $targetYear);
+        $kisoBunrui = $this->kisoBunruiLabel($totalIncome, $targetYear);
 
         $shinSyahoFeeKou = $this->money($nenTyo->shin_syaho_fee_kou ?? 0);
         $shunKigyouFeeKou = $this->money($nenTyo->shun_kigyou_fee_kou ?? 0);
         $seimeiFeeKou = $this->money($nenTyo->seimei_fee_kou ?? 0);
         $jishunFeeKou = $this->money($nenTyo->jishun_fee_kou ?? 0);
-        $tyoseiKoujyo = $this->money($nenTyo->tyosei_koujyo ?? 0);
         $jyuKariKou = $this->money($nenTyo->jyu_kari_kou ?? 0);
 
         $deductionSum = $dependents['deduction_sum'];
@@ -94,9 +115,8 @@ class YearEndCalculationService
         $nentyoNenTax = (int) floor(($nentyoShotokuAmo * 1.021) / 100) * 100;
         $saExcess = $nentyoNenTax - $siharaiShotoku;
 
-        $fuyoReport = (int) ($nenTyo->fuyo_deduction_report ?? 1) === 1;
-        $taxAmount = trim((string) ($nenTyo->tax_amount ?? ''));
         if ($taxAmount === '乙欄') {
+            $adjustment = ['amount' => 0, 'reason' => null];
             $kisoKoujyo = 0;
             $kisoBunrui = '';
             $deductionSum = 0;
@@ -111,6 +131,7 @@ class YearEndCalculationService
             $nentyoNenTax = $siharaiShotoku;
             $saExcess = 0;
         } elseif (!$fuyoReport || $retired) {
+            $adjustment = ['amount' => 0, 'reason' => null];
             $kisoKoujyo = 0;
             $kisoBunrui = '';
             $deductionSum = 0;
@@ -126,7 +147,7 @@ class YearEndCalculationService
             $saExcess = $retired ? 0 : -$siharaiShotoku;
         }
 
-        return [
+        return ($targetYear >= 2026 ? ['tyosei_koujyo' => $adjustment['amount'], 'tyosei_koujyo_select' => $adjustment['reason']] : []) + [
             'kyuyo_teate_sum' => $kyuyoTeateSum,
             'bonus_etc' => $bonusEtc,
             'bonus_kyuyo_sum' => $bonusKyuyoSum,
@@ -160,6 +181,44 @@ class YearEndCalculationService
             'nentyo_nen_tax' => $nentyoNenTax,
             'sa_excess' => $saExcess,
         ];
+    }
+
+    public function requireTaxAmount(mixed $value): string
+    {
+        $tax = trim((string)$value);
+        if (!in_array($tax, ['甲欄','乙欄'], true)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['tax_amount'=>'年調の税額欄（甲欄／乙欄）が未設定または不正です。設定を確認してください。マスタ値での代用は行いません。']);
+        }
+        return $tax;
+    }
+
+    /** 年調対象の給与収入から計算する所得金額調整控除（年金との併給分は対象外）。DB更新なし。 */
+    public function incomeAdjustment(float $salary, object $application, array $family, int $year): array
+    {
+        $reason = null;
+        if ($salary <= 8500000) return ['amount' => 0, 'reason' => null];
+        if ((int) ($application->hon_shougai_toku ?? 0) === 1) $reason = '本人が特別障害者';
+        foreach ($family as $person) {
+            $row = (object) $person;
+            $relationship = trim((string) ($row->fuyo_relationship ?? ''));
+            if ($relationship === '') continue;
+            $spouse = in_array($relationship, ['夫', '妻', '配偶者'], true);
+            // 年収は既存の扶養計算と同じ給与収入→所得換算。所得不明を0円と推定しない。
+            $income = $spouse ? ($application->haigu_shotoku ?? null)
+                : (isset($row->fuyo_shunyu) ? $this->salaryIncomeAfterDeduction($this->money($row->fuyo_shunyu), $year) : null);
+            if ($income === null || $this->money($income) > ($year >= 2026 ? 620000 : 580000)) continue;
+            // 他方の親が扶養控除を受けていても適用可能なのでdeduction_targetで除外しない。
+            if (in_array(trim((string) ($row->failure_judgment ?? '')), ['A1', 'A2', '1級', '2級'], true)) {
+                $reason ??= $spouse ? '同一生計配偶者が特別障害者' : '扶養親族が特別障害者';
+            }
+            $birthday = str_replace('/', '-', substr(trim((string) ($row->fuyo_birthday ?? '')), 0, 10));
+            if (!$spouse && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $birthday, $parts)
+                && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])
+                && $birthday > sprintf('%04d-01-01', $year - 23) && $birthday <= $year.'-12-31') {
+                $reason ??= '扶養親族が23歳未満';
+            }
+        }
+        return ['amount' => $reason === null ? 0 : (int) ceil((min($salary, 10000000) - 8500000) / 10), 'reason' => $reason];
     }
 
     /** @return array{salary_taxable:float,bonus_taxable:float,salary_income_tax:float,bonus_income_tax:float,syaho_sum:float} */
@@ -320,8 +379,7 @@ class YearEndCalculationService
                     $totals['deduction_sum'] += $rates['toku_fu'];
                 } else {
                     $dependentNetIncome = $this->salaryIncomeAfterDeduction((float) ($row->fuyo_shunyu ?? 0), $targetYear);
-                    $tokuFuCeiling = $targetYear >= 2026 ? 620000 : 580000;
-                    if ($dependentNetIncome <= $tokuFuCeiling) {
+                    if ($this->isSpecifiedDependent($row, $targetYear)) {
                         $totals['toku_fu']++;
                         $totals['deduction_sum'] += $rates['toku_fu'];
                     } else {
@@ -373,6 +431,19 @@ class YearEndCalculationService
      * 900万/950万/1,000万円というサブ区分（kiso_bunrui用）は基礎控除額そのものには
      * 影響しない（配偶者控除等申告書の金額表の列選択にのみ使う別の区分）。
      */
+    /** 計算・扶養控除申告書で共有する特定扶養親族の年齢／所得判定。 */
+    public function isSpecifiedDependent(object $row, int $targetYear): bool
+    {
+        $age = $this->ageAtYearEnd($row->fuyo_birthday ?? null, $targetYear);
+        if ($age < 19 || $age >= 23) return false;
+        if ($targetYear < 2025) throw \Illuminate\Validation\ValidationException::withMessages(['target_year'=>'この年度の特定扶養親族の所得判定は未検証です。年齢だけで代用しません。']);
+        if (!isset($row->fuyo_shunyu) || !is_numeric(str_replace(',','',(string)$row->fuyo_shunyu))) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['fuyo_shunyu'=>'扶養親族の年収が未設定です。0円として判定しません。']);
+        }
+        return $this->salaryIncomeAfterDeduction($this->money($row->fuyo_shunyu), $targetYear)
+            <= ($targetYear >= 2026 ? 620000 : 580000);
+    }
+
     private function basicDeductionAmount(float $totalIncome, int $targetYear): int
     {
         if ($targetYear >= 2028) {
@@ -399,7 +470,7 @@ class YearEndCalculationService
         if ($targetYear >= 2026) {
             // 令和8・9年分（令和8年度税制改正、令和8年分が当初予定より更に引き上げられた）。
             if ($totalIncome <= 1320000) {
-                return 990000;
+                return 1040000;
             }
             if ($totalIncome <= 3360000) {
                 return 1040000;
@@ -660,6 +731,9 @@ class YearEndCalculationService
 
     public function salaryIncomeAfterDeduction(float $income, int $targetYear): int
     {
+        if ($targetYear >= 2028) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['target_year'=>'令和10年分以後の給与所得控除は未検証です。他年度の式で代用できません。']);
+        }
         if ($income <= 0) {
             return 0;
         }
@@ -702,11 +776,7 @@ class YearEndCalculationService
             return (int) ($income - 1950000);
         }
 
-        // 要確認：令和10年（2028年）分以後は給与所得控除の最低保障額の表がさらに変わる
-        // （国税庁「令和8年分 年末調整のしかた」3ページに「その収入金額×30%+8万円
-        // （69万円未満となる場合は69万円）」という記載があるが、既存の65万円保証の式との
-        // 関係が未確認のため、令和10年分が近づいたら公式資料で確認してから分岐を追加する。
-        // それまではtargetYear>=2025の式（65万円保証）にフォールバックする。
+        // 令和7年分の検証済み計算。令和10年分以後は上で明示エラーとする。
         if ($targetYear >= 2025) {
             if ($income <= 650999) {
                 return 0;
@@ -795,15 +865,19 @@ class YearEndCalculationService
     public function ageAtYearEnd(mixed $birthday, int $targetYear): int
     {
         if ($birthday === null || $birthday === '') {
-            return 0;
+            throw \Illuminate\Validation\ValidationException::withMessages(['fuyo_birthday'=>'生年月日が未設定のため年齢を判定できません。']);
         }
 
         try {
             $birth = new \DateTimeImmutable((string) $birthday);
             $yearEnd = new \DateTimeImmutable(sprintf('%04d-12-31', $targetYear));
+            $normalized=str_replace('/','-',substr((string)$birthday,0,10));
+            if ($birth->format('Y-m-d') !== $normalized || $birth > $yearEnd) {
+                throw new \InvalidArgumentException('Invalid birth date');
+            }
             return (int) $birth->diff($yearEnd)->y;
-        } catch (\Throwable) {
-            return 0;
+        } catch (\Throwable $e) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['fuyo_birthday'=>'生年月日が不正です。0歳として扱わず、判定を中止しました。']);
         }
     }
 
@@ -821,21 +895,47 @@ class YearEndCalculationService
             ->table('dbo.mx_fuyo')
             ->whereRaw('LTRIM(RTRIM(staff_id)) = ?', [$staffId])
             ->whereYear('registration_date', $targetYear)
-            ->where('deduction_target', 1)
-            ->get(['fuyo_birthday', 'fuyo_relationship']);
+            ->get(['fuyo_birthday', 'fuyo_relationship', 'fuyo_shunyu']);
 
         foreach ($rows as $row) {
             $relationship = trim((string) ($row->fuyo_relationship ?? ''));
-            if (in_array($relationship, ['夫', '妻', '配偶者'], true)) {
+            if ($relationship === '' || in_array($relationship, ['夫', '妻', '配偶者'], true)) {
                 // 配偶者は「扶養親族」に含まない（yearEndDependentTotals()と同じ扱い）。
                 continue;
             }
-            if ($this->ageAtYearEnd($row->fuyo_birthday ?? null, $targetYear) < 23) {
+            $birthday = str_replace('/', '-', substr(trim((string) ($row->fuyo_birthday ?? '')), 0, 10));
+            if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $birthday, $parts)
+                || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])
+                || $birthday > $targetYear.'-12-31') {
+                throw \Illuminate\Validation\ValidationException::withMessages(['fuyo_birthday'=>'扶養親族の生年月日が未設定または不正です。23歳未満なしとは判定しません。']);
+            }
+            if ($birthday <= sprintf('%04d-01-01', $targetYear - 23)) continue;
+            // 扶養控除を他方の親が受けても対象。所得要件自体は満たす必要がある。
+            if (!isset($row->fuyo_shunyu) || !is_numeric(str_replace(',', '', (string)$row->fuyo_shunyu)) || $this->money($row->fuyo_shunyu)<0) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['fuyo_shunyu'=>'扶養親族の年収が未設定または不正です。0円とは判定しません。']);
+            }
+            if ($this->salaryIncomeAfterDeduction($this->money($row->fuyo_shunyu), $targetYear) <= ($targetYear >= 2026 ? 620000 : 580000)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** まる扶A欄。配偶者の存在と、源泉控除の対象として申告することは区別する。 */
+    public function isWithholdingSpouse(array $row, array $nenTyo, int $targetYear): bool
+    {
+        if ((int) ($row['deduction_target'] ?? 0) !== 1
+            || !in_array(trim((string) ($row['fuyo_relationship'] ?? '')), ['夫', '妻', '配偶者'], true)) return false;
+        if (!isset($nenTyo['shotoku_deduction']) || !is_numeric(str_replace(',', '', (string) $nenTyo['shotoku_deduction']))) return false;
+        $ownIncome = $this->money($nenTyo['shotoku_deduction']) - $this->money($nenTyo['tyosei_koujyo'] ?? 0);
+        if ($ownIncome < 0 || $ownIncome > 9000000) return false;
+        if (isset($nenTyo['haigu_shotoku']) && is_numeric(str_replace(',', '', (string) $nenTyo['haigu_shotoku']))) {
+            $spouseIncome = $this->money($nenTyo['haigu_shotoku']);
+        } else {
+            return false;
+        }
+        return $spouseIncome >= 0 && $spouseIncome <= 950000;
     }
 
     private function isYearEndRetired(string $staffId): bool

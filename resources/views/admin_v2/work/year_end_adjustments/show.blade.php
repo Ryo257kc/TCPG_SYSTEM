@@ -376,6 +376,11 @@
             display: none;
         }
 
+        .year-end-summary-edit-input[type="checkbox"] {
+            width: auto;
+            padding: 0;
+        }
+
         .is-editing .edit-only {
             display: inline-block;
         }
@@ -445,7 +450,7 @@
                         <dt>雇用区分</dt>
                         <dd>{{ $staff['employment'] ?? '---' }}</dd>
                         <dt>税区分</dt>
-                        <dd>{{ $staff['tax_amount'] ?? '---' }}</dd>
+                        <dd>{{ !empty($nenTyo['tax_amount']) ? $nenTyo['tax_amount'] : '未設定' }}</dd>
                     </dl>
                 </div>
 
@@ -655,7 +660,7 @@
                 <button class="btn" type="button" id="nen-tyo-edit-toggle-btn" @disabled($isNenTyoLocked || !$hasNenTyoNo)>編集</button>
                 <button class="btn edit-only" type="button" id="nen-tyo-edit-cancel-btn">取消</button>
                 <button class="btn btn-primary" type="button" id="nen-tyo-lock-toggle-btn" data-locked="{{ $isNenTyoLocked ? '1' : '0' }}" @disabled(!$hasNenTyoNo || (!$isNenTyoLocked && $application['status'] !=='confirmed' ))>{{ $isNenTyoLocked ? '計算の確定を解除' : '計算を確定する' }}</button>
-                <form method="post" action="{{ route('admin.work.year_end_adjustments.calculate', ['applicationId' => $applicationId]) }}" onsubmit="return confirm('この対象者を再計算します。よろしいですか？');">
+                <form method="post" action="{{ route('admin.work.year_end_adjustments.calculate', ['applicationId' => $applicationId]) }}" onsubmit="return confirm('{{ $targetYear >= 2026 ? '保険明細から控除額を集計し、年末調整を再計算して保存します。よろしいですか？' : 'この対象者を再計算します。よろしいですか？' }}');">
                     @csrf
                     <button type="submit" class="btn" @disabled($isNenTyoLocked)>再計算</button>
                 </form>
@@ -681,7 +686,33 @@
                     <dl class="year-end-fields">
                         @foreach ($items as $key => $label)
                         <dt>{{ $label }}</dt>
-                        @if (in_array($key, ['kiso_bunrui', 'haigu_bunrui'], true))
+                        @if ($key === 'tax_amount')
+                        @php
+                        $taxAmountValue = (string) ($nenTyo[$key] ?? '');
+                        @endphp
+                        <dd>
+                            <span class="view-only">{{ $taxAmountValue !== '' ? $taxAmountValue : '未設定' }}</span>
+                            <select class="year-end-summary-edit-input edit-only" data-key="{{ $key }}" required>
+                                @if (!in_array($taxAmountValue, ['甲欄', '乙欄'], true))
+                                <option value="{{ $taxAmountValue }}" selected disabled>{{ $taxAmountValue !== '' ? $taxAmountValue . '（設定を確認してください）' : '未設定（選択してください）' }}</option>
+                                @endif
+                                <option value="甲欄" @selected($taxAmountValue === '甲欄')>甲欄</option>
+                                <option value="乙欄" @selected($taxAmountValue === '乙欄')>乙欄</option>
+                            </select>
+                        </dd>
+                        @elseif (in_array($key, ['minor', 'foreigner', 'death_retire', 'disaster', 'hon_shougai_toku', 'hon_shougai_ta', 'ippan_kafu', 'toku_kafu', 'hitori_oya', 'kafu', 'student', 'halfway', 'futu_tyoushu', 'fuyo_deduction_report', 'nen_tyo_false', 'haigu_umu', 'haigu_kou_umu'], true))
+                        @php
+                        $flagValue = (string) ($nenTyo[$key] ?? '');
+                        $flagIsSet = in_array($flagValue, ['0', '1'], true);
+                        @endphp
+                        <dd>
+                            <span class="view-only">{{ $flagIsSet ? ($flagValue === '1' ? 'あり' : 'なし') : ($flagValue !== '' ? $flagValue . '（設定を確認してください）' : '未設定') }}</span>
+                            <label class="edit-only">
+                                <input class="year-end-summary-edit-input" type="checkbox" data-key="{{ $key }}" data-unset="{{ $flagIsSet ? '0' : '1' }}" @checked($flagValue === '1') aria-label="{{ $label }}">
+                                {{ $flagIsSet ? '該当する' : '該当する（未設定）' }}
+                            </label>
+                        </dd>
+                        @elseif (in_array($key, ['kiso_bunrui', 'haigu_bunrui'], true))
                         @php
                         $bunruiValue = (string) ($nenTyo[$key] ?? '');
                         $symbolKey = $key === 'haigu_bunrui' ? 'haiguBunruiSymbol' : 'kisoBunruiSymbol';
@@ -788,6 +819,10 @@
                                 <label class="year-end-hoken-field year-end-hoken-field-narrow">
                                     年間収入見込み
                                     <input type="text" inputmode="decimal" name="fuyo_shunyu" value="{{ $fuyoIncomeInput !== '' && is_numeric($fuyoIncomeInput) ? number_format((float) $fuyoIncomeInput, 0) : $fuyoIncomeInput }}">
+                                    @if ($spouseFuyoRow !== null && (int) $spouseFuyoRow['fuyo_no'] === $fuyoNo)
+                                    <span>給与所得換算（参考）：{{ $spouseComputedIncomePreview !== null ? number_format($spouseComputedIncomePreview) . '円' : '未設定' }}</span>
+                                    <span>年調保存済みの配偶者所得：{{ isset($nenTyo['haigu_shotoku']) && $nenTyo['haigu_shotoku'] !== '' ? number_format((float) $nenTyo['haigu_shotoku']) . '円' : '未設定' }}</span>
+                                    @endif
                                 </label>
                                 <label class="year-end-hoken-field year-end-hoken-field-wide">
                                     住所
@@ -1172,6 +1207,12 @@
             var saveUrl = @json(route('admin.work.year_end_adjustments.nen_tyo.update', ['applicationId' => $applicationId]));
             var csrf = @json(csrf_token());
 
+            root.querySelectorAll('input[type="checkbox"][data-key]').forEach(function(input) {
+                input.addEventListener('change', function() {
+                    input.dataset.edited = '1';
+                });
+            });
+
             if (cancelBtn) {
                 cancelBtn.addEventListener('click', function() {
                     // 入力欄の値を保存せずに表示モードへ戻す。値そのものはページ再読み込みで
@@ -1192,7 +1233,12 @@
                 root.querySelectorAll('.year-end-summary-edit-input[data-key]').forEach(function(input) {
                     var key = (input.getAttribute('data-key') || '').trim();
                     if (!key) return;
-                    values[key] = input.value;
+                    if (input.type === 'checkbox') {
+                        if (input.dataset.unset === '1' && input.dataset.edited !== '1') return;
+                        values[key] = input.checked ? '1' : '0';
+                    } else {
+                        values[key] = input.value;
+                    }
                 });
 
                 fetch(saveUrl, {

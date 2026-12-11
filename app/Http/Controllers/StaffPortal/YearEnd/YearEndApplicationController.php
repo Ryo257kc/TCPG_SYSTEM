@@ -644,8 +644,8 @@ class YearEndApplicationController extends Controller
 
         try {
             $result = $this->lifeInsuranceCertificateXmlParser->parse($xmlContent);
-        } catch (\RuntimeException) {
-            return;
+        } catch (\RuntimeException $e) {
+            throw \Illuminate\Validation\ValidationException::withMessages([$fileFieldPath=>'証明書XMLを解析できません。'.$e->getMessage()]);
         }
 
         $mismatchedYears = collect($result['contracts'])
@@ -714,8 +714,7 @@ class YearEndApplicationController extends Controller
 
     /**
      * 配偶者はmx_fuyoに続柄「配偶者」の行として保存する（扶養親族と同じ仕組み）。
-     * 収入→所得の変換は保存の瞬間に計算してmx_nen_tyo.haigu_umu/haigu_shotokuへ
-     * 直接書き込む（ステージングが無くなったため、反映待ちにせずその場で計算する）。
+     * スタッフは年収を申告する。2026年分以降の所得換算は管理側の明示的な再計算で保存する。
      */
     public function updateSpouse(Request $request): RedirectResponse|JsonResponse
     {
@@ -797,8 +796,8 @@ class YearEndApplicationController extends Controller
                 ]));
         }
 
-        // 正本：申告値を鵜呑みにせず、保存の瞬間にここで再計算する。
-        $recomputedIncome = $deductionTarget === 1
+        // 過年度の保存方式は維持。2026年以降は変更時に旧所得を無効化し、管理側で換算する。
+        $recomputedIncome = $targetYear < 2026 && $deductionTarget === 1
             ? $this->calculationService->salaryIncomeAfterDeduction((float) $validated['fuyo_shunyu'], $targetYear)
             : null;
 
@@ -869,6 +868,9 @@ class YearEndApplicationController extends Controller
             ->insertGetId([
                 'staff_id' => $staffId,
                 'fuyo_deduction_report' => 1,
+                'tax_amount' => $this->calculationService->requireTaxAmount(
+                    DB::connection('sqlsrv')->table('dbo.mx_staffs')->where('staff_id', $staffId)->value('tax_amount')
+                ),
                 'year_end' => sprintf('%04d-12-31', $targetYear),
                 'nen_tyo_false' => 0,
                 'edit_lock' => 0,
