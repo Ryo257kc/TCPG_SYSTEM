@@ -45,6 +45,19 @@
 - `AttendanceV2MonthlySummaryService::reconciliationDiff()`
 - `AttendanceV2MetricService::mergeRows()`（業務委託の除外）
 
+## 管理側の週別勤務時間表示
+
+- `/admin/attendance` の日別表の下に、日曜〜土曜の週別サマリーを独立表示する。既存の日別表の行は増やさない。
+- 起算日は `AttendanceV2MonthlySummaryService::WEEK_START_DAY` の1か所で定義する。
+- 対象月にかかる週は前後月の勤務も含め、各日の変更実績所定を既存の `summaryForRow()` で解決して合計する。残業欄を追加加算しない。
+- 40時間超の差は確認用の表示だけで、残業・給与反映・月次集計の保存値を変更しない。
+- 上部サマリーの遅早時間は `late_early_time` を使用し、遅刻・早退・遅早の区分別時間を重複表示しない。
+- `/staff/shift/change` は同じ週集計をシフト予定時間で使用する。40時間超の週の表示行に薄赤背景を付け、「⚠ 週40h超の予定があります」だけを表示する。保存は妨げず、事務所側の共通表には判定を追加しない。
+
+実装:
+
+- `AttendanceV2MonthlySummaryService::weeklySummaryForTimeCardKeys()`
+
 ## 有休・有半
 
 - 有休使用は勤怠管理から有休管理、給与反映へつなげる。

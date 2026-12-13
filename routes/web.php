@@ -255,6 +255,7 @@ Route::prefix('admin')->group(function (): void {
 Route::prefix('staff')->middleware('staff.auth')->group(function (): void {
     Route::get('/', [AuthController::class, 'dashboard'])->name('staff_portal.dashboard');
     Route::get('/dashboard', [AuthController::class, 'dashboard'])->name('dashboard');
+    Route::post('/switch-staff', [AuthController::class, 'switchStaff'])->name('staff_portal.switch_staff');
     Route::get('/admin-login', [AuthController::class, 'adminLogin'])->withoutMiddleware('staff.auth')->middleware('admin.auth')->name('staff_portal.admin_login');
 
     Route::get('/login', [AuthController::class, 'index'])->withoutMiddleware('staff.auth')->name('login.portal');

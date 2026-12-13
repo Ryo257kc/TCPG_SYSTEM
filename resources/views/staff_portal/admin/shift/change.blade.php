@@ -10,6 +10,20 @@
     <link rel="stylesheet" href="{{ asset('css/staff_portal/daily_table_item_plain.css') }}">
 
     <style>
+        .shift-week-warning {
+            margin: 10px 0;
+            padding: 10px 12px;
+            border: 1px solid #e5aaa5;
+            border-radius: 8px;
+            background: #fff0ee;
+            color: #9c2920;
+            font-weight: 700;
+        }
+
+        .shift-change-page .data-table tr.shift-week-over-limit>td {
+            /* background: #fff0ee; */
+        }
+
         /* スマホ時の行の高さ。共通のmobile-scroll-pageは上下9pxだが、この画面は
            セルに入力欄（input[type=time]・select）が入っていて元から高さがあるため、
            9pxだと行が間延びする（2026-10-13、ユーザー指摘）。この画面だけ詰める。
@@ -27,6 +41,7 @@
 
 {{-- mobile-scroll-page: スマホ時だけ画面高さ固定を解除してページ全体でスクロールさせる。
      定義はapp-shell.cssの「スマホ対応（opt-in）」ブロック。外せば元の挙動に戻る。 --}}
+
 <body class="mobile-scroll-page">
     <main class="container shift-change-page">
         @php
@@ -41,6 +56,9 @@
         @endphp
         @include('staff_portal.shared.app_header', ['displayName' => $displayName, 'hidePayrollLinks' => $hidePayrollLinks ?? false])
         @include('shared.status_message')
+        @if ($hasWeeklyShiftExcess ?? false)
+        <!-- <div class="shift-week-warning" role="status">⚠ 週40h超の予定があります</div> -->
+        @endif
 
         <section class="panel content-panel staff-viewport-panel">
             <div class="content-head">
@@ -115,7 +133,7 @@
                         $formId = 'shift-row-' . $row['time_no'];
                         $isConfirmedRow = !empty($row['is_confirmed']);
                         @endphp
-                        <tr class="{{ in_array($row['holiday_category'] ?? '', ['休日', '祝日', '法休'], true) ? 'holiday' : '' }}" data-row-form="{{ $formId }}">
+                        <tr @class(['holiday'=> in_array($row['holiday_category'] ?? '', ['休日', '祝日', '法休'], true), 'shift-week-over-limit' => !empty($row['is_over_weekly_limit'])]) data-row-form="{{ $formId }}">
                             <td>{{ $row['date_label'] }}</td>
                             <td>
                                 <span class="display-value">{{ $row['holiday_category'] }}</span>

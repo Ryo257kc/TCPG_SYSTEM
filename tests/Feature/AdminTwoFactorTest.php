@@ -402,6 +402,17 @@ class AdminTwoFactorTest extends TestCase
             ->get('/admin/two-factor')->assertRedirect(route('admin.login'))->assertSessionMissing('admin_2fa_pending');
     }
 
+    public function test_two_factor_clear_also_revokes_switched_staff_session(): void
+    {
+        $request=\Illuminate\Http\Request::create('/staff/dashboard');
+        $session=app('session')->driver();
+        $session->put(['staff_id'=>'other-staff','staff_switch_actor'=>'test-admin','staff_switch_admin_entry'=>true,
+            'admin_logged_in'=>true,'admin_staff_id'=>'test-admin','admin_2fa_staff_id'=>'test-admin']);
+        $request->setLaravelSession($session);
+        $this->app->make(\App\Services\Admin\V2\AdminTwoFactorService::class)->clear($request);
+        foreach(['staff_id','staff_switch_actor','staff_switch_admin_entry','admin_logged_in'] as $key) self::assertFalse($session->has($key));
+    }
+
     public function test_old_browser_sessions_remain_revoked_after_successful_reenrollment(): void
     {
         $this->enroll();

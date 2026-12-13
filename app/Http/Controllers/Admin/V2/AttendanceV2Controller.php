@@ -66,18 +66,23 @@ class AttendanceV2Controller extends Controller
 
         $metricMap = $this->metricService->metricMap($year, $month);
         $categoryTimeMap = $this->metricService->categoryTimeMap($year, $month);
+        $managerApprovalMap = $this->metricService->managerApprovalMap($year, $month);
         $attendanceCheckedMap = $this->confirmedStateService->mapByStaffIds(array_column($staffRows, 'staff_id'), $year, $month);
 
         $rows = $this->metricService->mergeRows($staffRows, $metricMap, $categoryTimeMap, $selectedStaffId);
+        $staffById = array_column($staffRows, null, 'staff_id');
 
         foreach ($rows as &$row) {
             $row['metrics']['attendance_checked'] = (bool) ($attendanceCheckedMap[$row['staff_id']] ?? false);
+            $keys = $staffById[$row['staff_id']]['time_card_keys'];
+            $row['manager_unapproved'] = $keys === [] || count(array_filter($keys, static fn(string $key): bool => ($managerApprovalMap[trim($key)] ?? false) === true)) !== count($keys);
         }
         unset($row);
 
         $detailStaff = null;
         $dailyRows = [];
         $dailySummary = null;
+        $weeklySummary = [];
         $attendanceCategories = $this->dailyTableItemService->attendanceCategories();
         $isEditable = true;
         if ($selectedStaffId !== '') {
@@ -96,6 +101,7 @@ class AttendanceV2Controller extends Controller
                 );
                 $dailyRows = $dailyTableItem['dailyRows'];
                 $dailySummary = $dailyTableItem['dailySummary'];
+                $weeklySummary = $dailyTableItem['weeklySummary'];
                 $attendanceCategories = $dailyTableItem['attendanceCategories'];
                 $storeOptions = $dailyTableItem['storeOptions'];
                 $isEditable = $dailyTableItem['isEditable'];
@@ -115,6 +121,7 @@ class AttendanceV2Controller extends Controller
             'detailStaff' => $detailStaff,
             'dailyRows' => $dailyRows,
             'dailySummary' => $dailySummary,
+            'weeklySummary' => $weeklySummary,
             'attendanceCategories' => $attendanceCategories,
             'isEditable' => $isEditable,
         ]);

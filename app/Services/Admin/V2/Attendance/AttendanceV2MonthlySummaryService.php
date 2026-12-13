@@ -15,6 +15,50 @@ use Illuminate\Support\Facades\Schema;
  */
 class AttendanceV2MonthlySummaryService
 {
+    private const WEEK_START_DAY = 0; // 日曜=0。確認用の週別表示だけに使用する。
+
+    /** 指定月にかかる週を、前後月も含めて集計する（保存・給与反映には使用しない）。 */
+    public function weeklySummaryForTimeCardKeys(array $timeCardKeys, int $year, int $month, bool $useShift = false): array
+    {
+        if ($timeCardKeys === [] || $year < 2000 || $month < 1 || $month > 12) {
+            return [];
+        }
+        $first = new \DateTimeImmutable(sprintf('%04d-%02d-01', $year, $month));
+        $last = $first->modify('last day of this month');
+        $start = $first->modify('-' . (((int) $first->format('w') - self::WEEK_START_DAY + 7) % 7) . ' days');
+        $end = $last->modify('+' . ((self::WEEK_START_DAY + 6 - (int) $last->format('w') + 7) % 7) . ' days');
+        $rows = [];
+        for ($cursor = $start->modify('first day of this month'); $cursor <= $end; $cursor = $cursor->modify('+1 month')) {
+            foreach ($this->timeCards((int) $cursor->format('Y'), (int) $cursor->format('n'), $timeCardKeys) as $row) {
+                $rows[] = $row;
+            }
+        }
+        return $this->weeklySummaryForRows($rows, $start, $end, $useShift);
+    }
+
+    /** 各日の時間の解決方法は月次集計と同じ正本を使う。週の最後にだけ丸める。 */
+    private function weeklySummaryForRows(iterable $rows, \DateTimeImmutable $start, \DateTimeImmutable $end, bool $useShift = false): array
+    {
+        $weeks = [];
+        for ($day = $start; $day <= $end; $day = $day->modify('+7 days')) {
+            $weeks[$day->format('Y-m-d')] = ['start' => $day->format('Y-m-d'), 'end' => $day->modify('+6 days')->format('Y-m-d'), 'hours' => 0.0];
+        }
+        foreach ($rows as $row) {
+            $date = new \DateTimeImmutable((string) $row->work_date);
+            $date = $date->setTime(0, 0);
+            if ($date < $start || $date > $end) continue;
+            $key = $date->modify('-' . (((int) $date->format('w') - self::WEEK_START_DAY + 7) % 7) . ' days')->format('Y-m-d');
+            $summary = $this->summaryForRow($row);
+            $weeks[$key]['hours'] += $summary[$useShift ? 'shift_scheduled_total' : 'change_scheduled_total'];
+        }
+        foreach ($weeks as &$week) {
+            $week['hours'] = round($week['hours'], 2);
+            $week['over_40'] = round(max(0, $week['hours'] - 40), 2);
+        }
+        unset($week);
+        return array_values($weeks);
+    }
+
     // 勤怠計算の現在の基準サービス。
     // 勤怠一覧、日別サマリー、給与への勤怠反映はここで作った月次集計を使う。
     // 勤務日数・有休・欠勤・残業などの式を変える時は、まずこのクラスを見る。

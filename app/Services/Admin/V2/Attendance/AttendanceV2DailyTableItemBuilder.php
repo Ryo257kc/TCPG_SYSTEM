@@ -24,6 +24,7 @@ class AttendanceV2DailyTableItemBuilder
      * @return array{
      *   dailyRows:list<array<string,string>>,
      *   dailySummary:array<string,mixed>|null,
+     *   weeklySummary:list<array{start:string,end:string,hours:float,over_40:float}>,
      *   attendanceCategories:list<string>,
      *   storeOptions:list<array{value:string,label:string}>,
      *   isEditable:bool
@@ -37,6 +38,7 @@ class AttendanceV2DailyTableItemBuilder
             'dailyRows' => $dailyRows,
             // 日別明細の下の合計も、勤怠一覧・給与反映と同じ月次集計サービスを使う。
             'dailySummary' => $dailyRows === [] ? null : $this->monthlySummaryService->summaryForTimeCardKeys($timeCardKeys, $year, $month),
+            'weeklySummary' => $dailyRows === [] ? [] : $this->monthlySummaryService->weeklySummaryForTimeCardKeys($timeCardKeys, $year, $month),
             'attendanceCategories' => $this->attendanceCategories(),
             'storeOptions' => $this->storeOptions(),
             'isEditable' => $isEditable,

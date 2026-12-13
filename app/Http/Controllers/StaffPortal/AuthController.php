@@ -18,6 +18,8 @@ class AuthController extends Controller
 
     public function index(Request $request): View
     {
+        app(\App\Services\StaffPortal\StaffSwitchService::class)->clear($request);
+        $request->session()->forget('staff_id');
         return view('staff_portal.login', [
             'isMaintenance' => $this->isMaintenanceWindow(),
             'errorMessage' => (string) $request->session()->get('errorMessage', ''),
@@ -27,6 +29,8 @@ class AuthController extends Controller
     // ログイン
     public function login(Request $request): RedirectResponse
     {
+        app(\App\Services\StaffPortal\StaffSwitchService::class)->clear($request);
+        $request->session()->forget('staff_id');
         $staffId = mb_convert_kana(trim((string) $request->input('staff_id', '')), 'as', 'UTF-8');
         $password = trim((string) $request->input('password', ''));
         $loginError = 'ログインIDまたはパスワードが正しくありません。';
@@ -66,6 +70,7 @@ class AuthController extends Controller
         }
 
         $request->session()->put('staff_id', (string) ($staff['staff_id'] ?? $staffId));
+        app(\App\Services\StaffPortal\StaffSwitchService::class)->establish($request, $staff);
 
         return redirect()->route('dashboard');
     }
@@ -170,6 +175,9 @@ class AuthController extends Controller
         // ダッシュボードではなく入社手続きフォームへ誘導する。事務所が入社手続きを
         // 確認・反映する際にemploymentを「在職」へ切り替えるため、以降はこの分岐に来ない。
         $staffRow = $this->staffPortalStaffRow($staffId);
+        if ($staffRow !== null) {
+            app(\App\Services\StaffPortal\StaffSwitchService::class)->establish($request, $staffRow);
+        }
         if (trim((string) ($staffRow['employment'] ?? '')) === '採用予定') {
             return redirect()->route('onboarding_request');
         }
@@ -248,7 +256,15 @@ class AuthController extends Controller
         }
 
         $request->session()->put('staff_id', (string) ($staff['staff_id'] ?? $adminStaffId));
+        app(\App\Services\StaffPortal\StaffSwitchService::class)->establish($request, $staff, true);
 
+        return redirect()->route('dashboard');
+    }
+
+    public function switchStaff(Request $request): RedirectResponse
+    {
+        $values = $request->validate(['target_staff_id' => ['required', 'string', 'max:50']]);
+        app(\App\Services\StaffPortal\StaffSwitchService::class)->switchTo($request, trim($values['target_staff_id']));
         return redirect()->route('dashboard');
     }
 

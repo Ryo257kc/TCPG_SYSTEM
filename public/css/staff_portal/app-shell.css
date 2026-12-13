@@ -117,6 +117,42 @@ body {
     padding: 12px 16px;
 }
 
+.staff-switch-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 6px;
+    font-size: 12px;
+    color: #6b5b50;
+}
+
+.staff-switch-toolbar label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.staff-switch-toolbar select,
+.staff-switch-toolbar button {
+    box-sizing: border-box;
+    width: auto;
+    margin: 0;
+    padding: 3px 6px;
+    border: 1px solid #cbbeb3;
+    border-radius: 5px;
+    background: #fff;
+    color: #5d4432;
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.staff-switch-toolbar select {
+    max-width: min(210px, 60vw);
+}
+
 .header-row {
     display: flex;
     align-items: center;

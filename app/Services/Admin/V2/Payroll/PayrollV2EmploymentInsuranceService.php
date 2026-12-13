@@ -43,7 +43,7 @@ class PayrollV2EmploymentInsuranceService
         $staff = DB::connection('sqlsrv')
             ->table('dbo.mx_staffs')
             ->whereRaw('LTRIM(RTRIM([staff_id])) = ?', [$staffId])
-            ->first(['staff_division', 'koyou', 'section']);
+            ->first(['staff_division', 'koyou', 'syaho', 'section']);
 
         $companyId = $this->resolveCompanyId(trim((string) ($current->section ?? '')));
 
@@ -136,7 +136,8 @@ class PayrollV2EmploymentInsuranceService
         // 取り残されており、再計算のたびに1円多い値が書き込まれていた
         // （2026-10-13、ユーザー報告。例：厚年標準88,000円×0.36%=316.8 → ceil 317 / floor 316。
         // 以前316へ手修正した行が再計算で317に戻る状態だった）。
-        $jidouOffice = InsuranceAmount::officeShare($jidouBase, $jidouRitu);
+        $jidouOffice = (int) ($staff->syaho ?? 0) === 1
+            ? InsuranceAmount::officeShare($jidouBase, $jidouRitu) : 0;
 
         $rousaiBase = floor($target / 1000.0) * 1000.0;
         // 要確認：以前は店舗コード003だけ労災料率を3.5固定で上書きしていたが、根拠不明の

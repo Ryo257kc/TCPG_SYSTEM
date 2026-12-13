@@ -52,7 +52,7 @@ class PayrollV2RecalculateService
         $payload = array_merge(
             $this->zeroPayload(),
             $this->kihonToSummary((array) $kihon, (array) $currentSummary),
-            $this->shahoToSummary((array) $shaho, $birthday, $year, $month),
+            $this->shahoToSummary((array) $shaho, $birthday, $year, $month, $this->socialInsuranceAmountService->isEnrolled($staffId)),
             $this->residentToSummary((array) $resident),
             $this->commutingToSummary($staffId, (array) $kihon, (array) $currentSummary, $paymentDate),
             $this->manualAllowanceToSummary((array) $currentSummary),
@@ -338,9 +338,9 @@ class PayrollV2RecalculateService
         return 0;
     }
 
-    private function shahoToSummary(array $shaho, ?\DateTimeImmutable $birthday, int $year, int $month): array
+    private function shahoToSummary(array $shaho, ?\DateTimeImmutable $birthday, int $year, int $month, bool $enrolled): array
     {
-        return $this->socialInsuranceAmountService->payrollSummary($shaho, $birthday, $year, $month);
+        return $this->socialInsuranceAmountService->payrollSummary($shaho, $birthday, $year, $month, $enrolled);
     }
 
 

@@ -131,6 +131,10 @@ class AdminTwoFactorService
     {
         // 管理者の認証情報を引き継いだ同一IDのスタッフセッションも失効させる。
         $adminId = $request->session()->get('admin_2fa_staff_id');
+        if ($request->session()->get('staff_switch_admin_entry')
+            && $request->session()->get('staff_switch_actor') === $adminId) {
+            $request->session()->forget(['staff_id', 'staff_switch_actor', 'staff_switch_admin_entry']);
+        }
         if (is_string($adminId) && $adminId !== '' && $request->session()->get('staff_id') === $adminId) {
             $request->session()->forget('staff_id');
         }

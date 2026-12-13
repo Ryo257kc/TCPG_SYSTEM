@@ -10,6 +10,10 @@
     <link rel="stylesheet" href="{{ asset('css/admin_v2/data_table.css') }}">
 
     <style>
+        .attendance-list-row td.attendance-manager-unapproved {
+            color: #b45309;
+            font-weight: 700;
+        }
         /* body {
             margin: 0;
             font-family: "Segoe UI", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
@@ -190,6 +194,11 @@
             color: #1f4f8f;
             font-weight: 800;
         }
+
+        .attendance-weekly-summary { margin-top: 14px; }
+        .attendance-weekly-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+        .attendance-weekly-card { padding: 10px 12px; border: 1px solid #b8c9df; border-radius: 8px; background: #f1f5fa; }
+        .attendance-weekly-excess { margin-top: 4px; color: #9a4300; font-size: 13px; font-weight: 700; }
 
         .daily-statuses {
             display: flex;
@@ -597,6 +606,7 @@
                 </select>
 
                 <button type="submit" class="btn btn-primary">表示</button>
+                <a class="btn" href="{{ route('admin.attendance.print', ['month' => $selectedMonth, 'staff_id' => $selectedStaffId]) }}" target="_blank" rel="noopener">勤怠票出力</a>
                 <button type="button" class="btn" id="shift-create-btn">シフト作成</button>
                 @if ($payrollLinkPaymentDate !== '')
                 <a class="btn" href="{{ route('admin.payroll.index', ['payment_date' => $payrollLinkPaymentDate, 'company_id' => $selectedCompanyId, 'staff_id' => $selectedStaffId]) }}">給与計算へ</a>
@@ -685,7 +695,7 @@
 
                             <td><a class="btn btn-small" href="{{ route('admin.attendance.index', $toggleParams) }}">{!! $isDetail ? '一覧' : '日別' !!}</a></td>
                             <td>{{ $row['staff_id'] }}</td>
-                            <td>{{ $row['staff_name'] }}</td>
+                            <td @class(['attendance-manager-unapproved' => $row['manager_unapproved']])>{{ $row['staff_name'] }}</td>
                             <td>{{ $row['division'] }}</td>
                             <td>{{ $row['store_name'] }}</td>
                             <td class="center">

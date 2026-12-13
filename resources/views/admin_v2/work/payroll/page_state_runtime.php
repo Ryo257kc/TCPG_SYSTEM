@@ -21,6 +21,7 @@ $kihonMasterView = [
     'claim_allow' => $kihon['claim_allow'] ?? null,
     'traffic_pay' => $kihon['traffic_pay'] ?? null,
     'traffic_day' => $staffMaster['traffic_day'] ?? null,
+    'traffic_day_tuika' => $staffMaster['traffic_day_tuika'] ?? null,
     'adjustment_add' => $kihon['adjustment_add'] ?? null,
     'rent_subsidies' => $kihon['rent_subsidies'] ?? null,
     'rent_pay' => $kihon['rent_pay'] ?? null,
@@ -200,6 +201,7 @@ $labels = [
     'claim_allow' => '請求手当',
     'traffic_pay' => '交通費',
     'traffic_day' => '日額交通費',
+    'traffic_day_tuika' => '追加交通費日額',
     'adjustment_add' => '調整手当',
     'rent_subsidies' => '家族手当',
     'rent_pay' => '家賃補助',
@@ -291,7 +293,7 @@ $rightA = [
     $referenceTitle => [['kotei_sum', 0], ['yakuin_sum', 0], ['warimasi_base', 0], ['koujyo_base', 0], ['not_syaho', 0], ['not_rouho', 0], ['not_supply', 0], ['rouho_target_sum', 0], ['syaho_target_sum', 0], ['syaho_deduction_sum', 0]],
 ];
 $rightB = [
-    $masterTitle => [['monthly_salary', 0], ['hourly_pay', 0], ['hourly_salary', 0], ['executive_remu', 0], ['position_allow', 0], ['duties_allow', 0], ['qualification_allow', 0], ['claim_allow', 0], ['traffic_pay', 0], ['traffic_day', 0], ['adjustment_add', 0], ['rent_subsidies', 0], ['rent_pay', 0], ['adjustment_pay', 0], ['fixed_overtime', 0]],
+    $masterTitle => [['monthly_salary', 0], ['hourly_pay', 0], ['hourly_salary', 0], ['executive_remu', 0], ['position_allow', 0], ['duties_allow', 0], ['qualification_allow', 0], ['claim_allow', 0], ['traffic_pay', 0], ['traffic_day', 0], ['traffic_day_tuika', 0], ['adjustment_add', 0], ['rent_subsidies', 0], ['rent_pay', 0], ['adjustment_pay', 0], ['fixed_overtime', 0]],
     $shahoTitle => [['kenpo', 0], ['kaigo', 0], ['kounen', 0], ['kenpo_monthly_amo', 0], ['kounen_monthly_amo', 0], ['kenpo_toukyu', 0], ['kounen_toukyu', 0]],
     $residentTitle => [['resident_tax', 0]],
 ];

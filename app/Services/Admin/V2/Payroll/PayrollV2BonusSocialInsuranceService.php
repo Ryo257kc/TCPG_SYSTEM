@@ -27,10 +27,16 @@ class PayrollV2BonusSocialInsuranceService
             ->whereRaw('LTRIM(RTRIM([kyuyo_staff_id])) = ?', [$staffId])
             ->whereRaw('CONVERT(date, [supply_month]) = ?', [$paymentDate])
             ->orderByDesc('kyuyo_sho_no')
-            ->first(['kyuyo_sho_no', 'bonus_amo', 'section']);
+            ->first(['kyuyo_sho_no', 'bonus_amo', 'section', 'edit_lock']);
 
         if (!$row || !isset($row->kyuyo_sho_no)) {
             return 0;
+        }
+        if ((int) ($row->edit_lock ?? 0) === 1) return 0;
+        $insurance = app(PayrollV2SocialInsuranceAmountService::class);
+        if (!$insurance->isEnrolled($staffId)) {
+            return DB::connection('sqlsrv_payroll')->table('dbo.mx_kyuyo_shou')
+                ->where('kyuyo_sho_no', (int) $row->kyuyo_sho_no)->update($insurance->zeroPayrollAmounts());
         }
 
         $year = (int) substr($paymentDate, 0, 4);

@@ -1090,10 +1090,29 @@ class PayrollV2Controller extends Controller
 
     public function personalWageLedger(Request $request): View
     {
-        $availablePaymentDates = $this->monthService->availablePaymentDates(false);
-        $selectedPaymentDate = $this->monthService->normalizePaymentDate((string) $request->query('payment_date', ''), $availablePaymentDates);
-        $selectedStartDate = date('Y-m-01', strtotime($selectedPaymentDate));
-        $selectedStartMonthText = date('Y/m', strtotime($selectedStartDate));
+        $period = $request->validate([
+            'date_from' => ['sometimes', 'required', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d'],
+        ], [
+            'date_from.required' => '開始日を指定してください。',
+            'date_from.date_format' => '開始日を正しい日付で指定してください。',
+            'date_to.date_format' => '終了日を正しい日付で指定してください。',
+        ]);
+        if (isset($period['date_from'])) {
+            $selectedPaymentDate = (string) $request->query('payment_date', '');
+            $selectedStartDate = $period['date_from'];
+        } else {
+            // 既存リンクの初回表示だけ、給与フォームで選択した支払月を開始月とする。
+            $availablePaymentDates = $this->monthService->availablePaymentDates(false);
+            $selectedPaymentDate = $this->monthService->normalizePaymentDate((string) $request->query('payment_date', ''), $availablePaymentDates);
+            $selectedStartDate = date('Y-m-01', strtotime($selectedPaymentDate));
+        }
+        $selectedEndDate = $period['date_to'] ?? '';
+        if ($selectedEndDate !== '' && $selectedEndDate < $selectedStartDate) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['date_to' => '終了日は開始日以降を指定してください。']);
+        }
+        $selectedPeriodText = str_replace('-', '/', $selectedStartDate)
+            . ($selectedEndDate !== '' ? ' ～ ' . str_replace('-', '/', $selectedEndDate) : ' 以降');
         $selectedStaffId = trim((string) $request->query('staff_id', ''));
         $allowanceEntries = $this->allowanceLabelService->entries();
 
@@ -1122,6 +1141,7 @@ class PayrollV2Controller extends Controller
                 ->where('edit_lock', 1)
                 ->whereNotNull('supply_month')
                 ->whereRaw('CONVERT(date, [supply_month]) >= ?', [$selectedStartDate])
+                ->when($selectedEndDate !== '', fn($query) => $query->whereRaw('CONVERT(date, [supply_month]) <= ?', [$selectedEndDate]))
                 ->orderByRaw('CONVERT(date, [supply_month]) asc')
                 ->orderBy('bonus')
                 ->orderBy('kyuyo_sho_no')
@@ -1155,7 +1175,8 @@ class PayrollV2Controller extends Controller
         return view('admin_v2.work.wage_ledger.personal', [
             'selectedPaymentDate' => $selectedPaymentDate,
             'selectedStartDate' => $selectedStartDate,
-            'selectedStartMonthText' => $selectedStartMonthText,
+            'selectedEndDate' => $selectedEndDate,
+            'selectedPeriodText' => $selectedPeriodText,
             'selectedStaffId' => $selectedStaffId,
             'staffInfo' => $staffInfo,
             'ledgerRows' => $ledgerRows,

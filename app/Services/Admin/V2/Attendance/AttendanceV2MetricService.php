@@ -2,6 +2,8 @@
 
 namespace App\Services\Admin\V2\Attendance;
 
+use Illuminate\Support\Facades\DB;
+
 class AttendanceV2MetricService
 {
     // 勤怠一覧の行へ月次集計を載せる表示用サービス。
@@ -20,6 +22,20 @@ class AttendanceV2MetricService
     public function categoryTimeMap(int $year, int $month): array
     {
         return [];
+    }
+
+    /** スタッフ側承認一覧と同じく、対象月の承認日時の有無をタイムカードキー単位で取得。 */
+    public function managerApprovalMap(int $year, int $month): array
+    {
+        $rows = DB::connection('sqlsrv')->table('dbo.mx_time_cards')
+            ->selectRaw('LTRIM(RTRIM(staff_name)) as time_card_key, MAX(CONVERT(varchar(19), manager_approval, 120)) as approved_at')
+            ->whereYear('work_date', $year)->whereMonth('work_date', $month)
+            ->groupByRaw('LTRIM(RTRIM(staff_name))')->get();
+        $map = [];
+        foreach ($rows as $row) {
+            $map[trim((string) $row->time_card_key)] = trim((string) $row->approved_at) !== '';
+        }
+        return $map;
     }
 
     public function mergeRows(array $staffRows, array $metricMap, array $categoryTimeMap, string $selectedStaffId): array

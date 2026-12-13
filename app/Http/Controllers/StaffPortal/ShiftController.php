@@ -5,6 +5,7 @@ namespace App\Http\Controllers\StaffPortal;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\StaffPortal\Concerns\HandlesStaffPortalContext;
 use App\Services\Shared\StoreDisplayNameService;
+use App\Services\Admin\V2\Attendance\AttendanceV2MonthlySummaryService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -52,6 +53,7 @@ class ShiftController extends Controller
         }
 
         $rows = [];
+        $overLimitWeeks = [];
         if ($selectedStaffId !== '') {
             $resultRows = DB::connection('sqlsrv')
                 ->table('dbo.mx_time_cards as tc')
@@ -80,11 +82,17 @@ class ShiftController extends Controller
                 ])
                 ->get();
 
+            $overLimitWeeks = array_values(array_filter(
+                app(AttendanceV2MonthlySummaryService::class)->weeklySummaryForTimeCardKeys([$selectedStaffId], $year, $month, true),
+                static fn(array $week): bool => $week['over_40'] > 0,
+            ));
             foreach ($resultRows as $row) {
+                $workDate = Carbon::parse($row->work_date)->format('Y-m-d');
                 $workHoliday = trim((string) ($row->cal_work_holiday ?? ''));
                 $holidayCategory = trim((string) ($row->holiday_category ?? ''));
                 $rows[] = [
                     'time_no' => (int) ($row->time_no ?? 0),
+                    'is_over_weekly_limit' => collect($overLimitWeeks)->contains(static fn(array $week): bool => $workDate >= $week['start'] && $workDate <= $week['end']),
                     'date_label' => $this->formatDateLabel($row->work_date),
                     'holiday_category' => $holidayCategory,
                     'shift_start' => $this->formatTimeForInput($row->shift_start),
@@ -116,6 +124,7 @@ class ShiftController extends Controller
             'showPunchColumns' => false,
             'isSelfOnly' => !$canSelectBasicShiftStaff,
             'updateRouteName' => 'admin.shift.inline_update',
+            'hasWeeklyShiftExcess' => $overLimitWeeks !== [],
         ]);
     }
 

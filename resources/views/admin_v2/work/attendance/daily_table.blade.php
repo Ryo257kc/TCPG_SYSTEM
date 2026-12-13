@@ -60,12 +60,14 @@ $hasManagerApproval = collect($dailyRows)->contains(static fn ($row) => ($row['h
                 <div class="daily-summary-value">{{ number_format((float) ($dailySummary['night_overtime_total'] ?? 0), 2) }}</div>
                 <div class="daily-summary-label">休出時間</div>
                 <div class="daily-summary-value">{{ number_format((float) ($dailySummary['holiday_work_time'] ?? 0), 2) }}</div>
+                <div class="daily-summary-label">遅早時間</div>
+                <div class="daily-summary-value">{{ number_format((float) ($dailySummary['late_early_time'] ?? 0), 2) }}</div>
                 {{-- 休出時間は上のholiday_work_time（change_scheduledベースの自動計算値）を使うため、
                 ここでは除く（work_type_time直読みのcategory_totals['休出']は手入力欄が空だと
                 値が入らず信頼できないため2026-09-14に切替、admin_v2/work/attendance/index.blade.php
                 の一覧側「休出時間」列と同じ修正）。 --}}
                 @foreach (($dailySummary['category_totals'] ?? []) as $category => $total)
-                @continue($category === '休出')
+                @continue(in_array($category, ['休出', '遅刻', '早退', '遅早'], true))
                 <div class="daily-summary-label">{{ $category }}時間</div>
                 <div class="daily-summary-value">{{ number_format((float) $total, 2) }}</div>
                 @endforeach
@@ -309,6 +311,22 @@ $hasManagerApproval = collect($dailyRows)->contains(static fn ($row) => ($row['h
             </tbody>
         </table>
     </div>
+    @if (!empty($weeklySummary))
+    <section class="attendance-weekly-summary" aria-label="週別勤務時間">
+        <h3 class="daily-summary-title">週別勤務時間（日曜〜土曜）</h3>
+        <div class="attendance-weekly-list">
+            @foreach ($weeklySummary as $week)
+            <div class="attendance-weekly-card">
+                <div class="daily-summary-label">{{ \Carbon\Carbon::parse($week['start'])->format('n/j') }}〜{{ \Carbon\Carbon::parse($week['end'])->format('n/j') }}</div>
+                <div class="daily-summary-value">{{ number_format($week['hours'], 2) }}時間</div>
+                @if ($week['over_40'] > 0)
+                <div class="attendance-weekly-excess">40h超 ＋{{ number_format($week['over_40'], 2) }}h</div>
+                @endif
+            </div>
+            @endforeach
+        </div>
+    </section>
+    @endif
     <script>
         function openDailyNoteEditor(cell) {
             const row = cell.closest('.attendance-daily-row');

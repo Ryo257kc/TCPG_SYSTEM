@@ -269,12 +269,10 @@ class StaffV2Service
             return;
         }
 
-        // チェックボックス（booleanColumns）以外は、フォームに含まれていない列をpayloadに
-        // 入れない（部分送信で他の列を勝手にNULL上書きしない）。チェックボックスだけは
-        // 「未チェック＝送信されない」がHTMLフォームの通常挙動なので、staff-info-form
-        // （全boolean列を毎回送信する想定）からの呼び出しでは従来通り0に倒す。
+        // 基本情報フォームに属する項目だけ保存する。社保タブの列は、未送信の
+        // チェックを0と解釈して巻き込まない（加入・保険番号・加入日はupdateInsurance専用）。
         $payload = [];
-        foreach ($this->editableColumns() as $column) {
+        foreach (array_diff($this->editableColumns(), $this->staffInsuranceColumns()) as $column) {
             if (!$this->hasColumn($column)) {
                 continue;
             }
@@ -603,12 +601,32 @@ class StaffV2Service
 
     public function updateShaho(array $values): void
     {
-        $this->updateRow('mx_staff_shou', 'staff_id', $values['staff_id'] ?? '', $values, $this->shahoColumns(), 'sqlsrv_payroll');
+        $query = $this->shahoHistoryQuery($values);
+        $payload = $this->payloadFor('mx_staff_shou', $values, $this->shahoColumns(), 'sqlsrv_payroll', false);
+        if ($payload !== []) {
+            $query->update($payload);
+        }
     }
 
     public function deleteShaho(array $values): void
     {
-        $this->deleteRow('mx_staff_shou', 'staff_id', $values['staff_id'] ?? '', 'sqlsrv_payroll');
+        $this->shahoHistoryQuery($values)->delete();
+    }
+
+    private function shahoHistoryQuery(array $values): \Illuminate\Database\Query\Builder
+    {
+        $staffId = trim((string) ($values['staff_id'] ?? ''));
+        // 画面の staff_shou_id は、履歴識別列 staff_shou_no の値を送信する。
+        $historyNo = trim((string) ($values['staff_shou_id'] ?? ''));
+        if ($staffId === '' || $historyNo === '') {
+            throw ValidationException::withMessages([
+                'staff_shou_id' => '社保履歴とスタッフを指定してください。',
+            ]);
+        }
+
+        return DB::connection('sqlsrv_payroll')->table('dbo.mx_staff_shou')
+            ->where('staff_shou_no', $historyNo)
+            ->where('staff_id', $staffId);
     }
 
     public function createResident(array $values): void

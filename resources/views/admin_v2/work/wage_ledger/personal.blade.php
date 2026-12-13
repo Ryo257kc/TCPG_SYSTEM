@@ -27,7 +27,7 @@
       letter-spacing: 0.04em;
     }
     .print-meta { font-size: 13px; font-weight: 400; }
-    .print-toolbar { display: flex; align-items: center; gap: 8px; }
+    .print-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
     .print-toolbar label { display: inline-flex; align-items: center; gap: 4px; }
     .print-table th,
     .print-table td {
@@ -66,10 +66,16 @@
     <button type="button" class="print-button" onclick="window.print()">印刷</button>
     <input type="hidden" name="staff_id" value="{{ $selectedStaffId ?? '' }}">
     <input type="hidden" name="payment_date" value="{{ $selectedPaymentDate ?? '' }}">
+    <label>支払日：開始日 <input type="date" name="date_from" value="{{ $selectedStartDate }}" required></label>
+    <label>～ 終了日 <input type="date" name="date_to" value="{{ $selectedEndDate }}"></label>
+    <button type="submit" class="print-button">表示</button>
     <input type="hidden" name="show_bonus" value="0">
     <label><input type="checkbox" name="show_bonus" value="1" @checked(request()->boolean('show_bonus', true)) onchange="this.form.requestSubmit()">賞与を表示</label>
     <noscript><button type="submit">表示を更新</button></noscript>
   </form>
+  @if ($errors->any())
+  <p role="alert">{{ $errors->first() }}</p>
+  @endif
 
   @php
   $allowanceEntries = is_array($allowanceEntries ?? null) ? $allowanceEntries : [];
@@ -181,7 +187,12 @@
     $ledgerRows = array_values(array_filter($ledgerRows, fn(array $row): bool => ($row['payment_type'] ?? '') !== '賞与'));
     $rowDefs = array_values(array_filter($rowDefs, fn(array $item): bool => $item['key'] !== 'bonus_amount'));
   }
-  $pages = array_chunk($ledgerRows, 6);
+  $pages = array_chunk($ledgerRows, 7);
+  // 合計専用ページを作らず、最後の明細と合計を同じページに収める。
+  if ($pages !== [] && count($pages[array_key_last($pages)]) === 7) {
+    $lastRow = array_pop($pages[array_key_last($pages)]);
+    $pages[] = [$lastRow];
+  }
   $staffInfo = (array) ($staffInfo ?? []);
   @endphp
 
@@ -190,7 +201,7 @@
     <h1 class="print-title">個人賃金台帳</h1>
     <div class="print-meta">
       <span>{{ $selectedStaffId ?? '' }} {{ $staffInfo['staff_name'] ?? '' }}</span>
-      <span>{{ $selectedStartMonthText ?? '' }} 以降</span>
+      <span>{{ $selectedPeriodText }}</span>
     </div>
     <div class="empty-message">対象データがありません。</div>
   </section>
@@ -203,7 +214,7 @@
     <h1 class="print-title">個人賃金台帳</h1>
     <div class="print-meta">
       <span>{{ $staffInfo['company_name'] ?? '' }} {{ $staffInfo['store_name'] ?? '' }}</span>
-      <span>{{ $selectedStartMonthText ?? '' }} 以降</span>
+      <span>{{ $selectedPeriodText }}</span>
     </div>
     <div class="print-meta">
       <span>{{ $selectedStaffId ?? '' }} {{ $staffInfo['staff_name'] ?? '' }}</span>
@@ -220,6 +231,9 @@
             {{ $row['payment_date'] ?? '' }}
           </th>
           @endforeach
+          @for ($blank = count($pageRows); $blank < ($isLastPage ? 6 : 7); $blank++)
+          <th></th>
+          @endfor
           @if ($isLastPage)
           <th class="ledger-grand-total-cell">合計</th>
           @endif
@@ -232,6 +246,9 @@
           @foreach ($pageRows as $row)
           <td class="num">{{ $formatValue($row, $item) }}</td>
           @endforeach
+          @for ($blank = count($pageRows); $blank < ($isLastPage ? 6 : 7); $blank++)
+          <td></td>
+          @endfor
           @if ($isLastPage)
           <td class="num ledger-grand-total-cell">{{ $formatTotal($ledgerRows, $item) }}</td>
           @endif

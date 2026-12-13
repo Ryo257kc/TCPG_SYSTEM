@@ -2,6 +2,7 @@
     'displayName' => $displayName,
     'hidePayrollLinks' => $hidePayrollLinks ?? false,
     'statusMessage' => $statusMessage ?? '',
+    'hasWeeklyShiftExcess' => $hasWeeklyShiftExcess ?? false,
     'selectedMonth' => $selectedMonth,
     'selectedStaffId' => $selectedStaffId,
     'selectedStaffName' => $selectedStaffName,

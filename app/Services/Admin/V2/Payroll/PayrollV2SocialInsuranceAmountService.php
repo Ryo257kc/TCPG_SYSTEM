@@ -86,8 +86,9 @@ class PayrollV2SocialInsuranceAmountService
     }
 
     /** @return array{kenpo:int,kaigo:int,kounen:int,jidou_office:int,child_support_funds:int} */
-    public function payrollSummary(array $shaho, ?\DateTimeImmutable $birthday, int $year, int $month): array
+    public function payrollSummary(array $shaho, ?\DateTimeImmutable $birthday, int $year, int $month, bool $enrolled = true): array
     {
+        if (!$enrolled) return $this->zeroPayrollAmounts();
         $totals = $this->fullAmounts($shaho, $birthday, $year, $month);
 
         $kenpo = $this->employeeInsuranceAmount($this->num($shaho['kenpo_monthly_amo'] ?? 0), $this->num($shaho['kenpo_rate'] ?? 0));
@@ -109,6 +110,22 @@ class PayrollV2SocialInsuranceAmountService
             'jidou_office' => $totals['jidou_office'],
             'child_support_funds' => $childSupportFunds,
         ];
+    }
+
+    /** 現在の加入チェックは保存を伴う再計算時だけ使い、過去の帳票表示へ適用しない。 */
+    public function isEnrolled(string $staffId): bool
+    {
+        $staff = DB::connection('sqlsrv')->table('dbo.mx_staffs')
+            ->whereRaw('LTRIM(RTRIM(staff_id)) = ?', [$staffId])->first(['syaho']);
+        if ($staff === null) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['staff_id' => '社会保険の加入状態を確認するスタッフが見つかりません。']);
+        }
+        return (int) $staff->syaho === 1;
+    }
+
+    public function zeroPayrollAmounts(): array
+    {
+        return ['kenpo'=>0,'kaigo'=>0,'kounen'=>0,'jidou_office'=>0,'child_support_funds'=>0];
     }
 
     /** @return array<string,int|float> */

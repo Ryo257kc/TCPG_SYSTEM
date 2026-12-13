@@ -1,3 +1,18 @@
+@if (!empty($staffSwitchContext))
+        <form class="staff-switch-toolbar" method="post" action="{{ route('staff_portal.switch_staff') }}">
+            @csrf
+            <label>スタッフ切替
+                <select name="target_staff_id" onchange="this.form.requestSubmit()">
+                    @foreach ($staffSwitchContext['options'] as $option)
+                    <option value="{{ $option['id'] }}" @selected($staffSwitchContext['target_id'] === $option['id'])>{{ $option['id'] }} {{ $option['name'] }}{{ $staffSwitchContext['actor_id'] === $option['id'] ? '（自分）' : '' }}</option>
+                    @endforeach
+                </select>
+            </label>
+            @if ($staffSwitchContext['actor_id'] !== $staffSwitchContext['target_id'])
+            <button type="button" onclick="this.form.elements.target_staff_id.value = @js($staffSwitchContext['actor_id']); this.form.requestSubmit();">自分に戻る</button>
+            @endif
+        </form>
+@endif
 <section class="panel app-header-panel">
     <div class="header-row">
         <h1>TCPG SYSTEM</h1>
